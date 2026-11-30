@@ -6,7 +6,7 @@ const config: ElectrobunConfig = {
   app: {
     name: "Kip",
     identifier: "ai.kip.desktop",
-    version: "0.2.20",
+    version: "0.2.21",
     description: "A quiet desktop assistant built with Electrobun and Pi",
   },
   scripts: {
