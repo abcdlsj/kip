@@ -339,13 +339,6 @@ function createMainWindow(): BrowserWindow {
     refreshNotch();
   });
 
-  try {
-    win.show();
-    win.activate();
-    alignTrafficLights();
-  } catch {
-    // Best-effort foreground activation.
-  }
   return win;
 }
 
@@ -362,8 +355,8 @@ function focusMainWindow(): void {
     // Ignore if the native window cannot report minimized state.
   }
   try {
+    // Electrobun's show() unhides and activates in a single native call.
     win.show();
-    win.activate();
   } catch {
     // If the native handle is gone, fall back to a fresh window.
     windowRef.current = null;

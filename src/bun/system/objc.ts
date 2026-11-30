@@ -98,19 +98,34 @@ export function isNSWindow(window: unknown): boolean {
   return Boolean(sender(toId(window), sel("isKindOfClass:"), nsWindow));
 }
 
+export interface WindowScalarProperties {
+  level?: number;
+  collectionBehavior?: number;
+  hasShadow?: number;
+  animationBehavior?: number;
+  ignoresMouseEvents?: number;
+  [key: string]: number | undefined;
+}
+
 /**
  * Sets scalar properties on an AppKit object from the main thread and waits
- * for it, e.g. `{ level: 25, hasShadow: 0 }`. Keys must be KVC-compliant.
+ * for it, e.g. `{ level: 27, hasShadow: 0, animationBehavior: 2, ignoresMouseEvents: 1 }`.
+ * Keys must be KVC-compliant (invoking `setLevel:`, `setAnimationBehavior:`, `setIgnoresMouseEvents:`, etc.).
  */
 export function setPropertiesOnMainThread(
   target: unknown,
-  values: Record<string, number>,
+  values: WindowScalarProperties,
 ): void {
   if (!runtime || !target) return;
+  ensureAppKitLoaded();
+  const entries = Object.entries(values).filter(
+    (entry): entry is [string, number] => entry[1] !== undefined,
+  );
+  if (entries.length === 0) return;
   const pool = runtime.objc_autoreleasePoolPush();
   try {
     const dictionary = send(cls("NSMutableDictionary"), "dictionary");
-    for (const [key, value] of Object.entries(values)) {
+    for (const [key, value] of entries) {
       send(dictionary, "setObject:forKey:", nsNumber(value), nsString(key));
     }
     const sender = msgSend({

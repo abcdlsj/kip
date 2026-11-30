@@ -12,17 +12,32 @@ import {
   isNSWindow,
   setPropertiesOnMainThread,
 } from "./objc";
+import {
+  NOTCH_ANIMATION_BEHAVIOR,
+  resolveNotchWindowFrame,
+  STATUS_WINDOW_LEVEL,
+  syncWindowFrame,
+  type NotchPlacement,
+  type NotchWindowFrame,
+} from "./notch-geometry";
+
+export {
+  framesEqual,
+  NOTCH_ANIMATION_BEHAVIOR,
+  resolveNotchWindowFrame,
+  STATUS_WINDOW_LEVEL,
+  syncWindowFrame,
+  type NotchPlacement,
+  type NotchWindowFrame,
+} from "./notch-geometry";
 
 export type NotchState = "idle" | "working" | "attention" | "done";
 
-/** Above the menu bar (NSMainMenuWindowLevel = 24). */
-const STATUS_WINDOW_LEVEL = 25;
 /** canJoinAllSpaces | stationary | ignoresCycle | fullScreenAuxiliary */
 const COLLECTION_BEHAVIOR = 1 | 16 | 64 | 256;
 /** Hardware notch width in points, rounded up so the wings stay visible. */
 const NOTCH_WIDTH = 190;
 const WING = 30;
-const HIDE_DELAY_MS = 240;
 
 /** Kip aperture mark from logoPaths.ts (viewBox 220 220 584 584). */
 const KIP_ICON_SVG =
@@ -35,9 +50,7 @@ const HTML = `<!doctype html>
   html, body { margin: 0; height: 100%; background: transparent; overflow: hidden;
     -webkit-user-select: none; user-select: none; cursor: default; }
   .shell { position: absolute; inset: 0; background: #000;
-    border-radius: 0 0 11px 11px; transform: translateY(-100%);
-    transition: transform 240ms cubic-bezier(0.32, 0.72, 0, 1); }
-  .shell.on { transform: translateY(0); }
+    border-radius: 0 0 11px 11px; }
   .wing { position: absolute; top: 0; bottom: 0; width: ${WING}px;
     display: flex; align-items: center; justify-content: center; }
   .wing.left { left: 0; }
@@ -61,7 +74,6 @@ const HTML = `<!doctype html>
 </div>
 <script>
   window.kipSetState = function (state) {
-    document.getElementById("shell").classList.toggle("on", state !== "idle");
     document.getElementById("spin").classList.toggle("on", state === "working");
     var dot = document.getElementById("dot");
     dot.className = "dot" + (state === "attention" || state === "done" ? " " + state : "");
@@ -77,15 +89,6 @@ function supported(): boolean {
   if (process.platform !== "darwin") return false;
   const major = Number(release().split(".")[0]);
   return Number.isFinite(major) && major >= 23;
-}
-
-interface NotchPlacement {
-  x: number;
-  /** Target bottom-left Y in AppKit screen coordinates (when fromAppKit is true), or top-left Y otherwise. */
-  y: number;
-  width: number;
-  height: number;
-  fromAppKit: boolean;
 }
 
 function computeNotchPlacement(): NotchPlacement {
@@ -164,7 +167,7 @@ export class NotchIndicator {
   private ready = false;
   private visible = false;
   private state: NotchState = "idle";
-  private hideTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastFrame: NotchWindowFrame | null = null;
 
   constructor(private readonly onOpen: () => void) {
     if (!supported() || process.env.KIP_NOTCH === "0") return;
@@ -181,6 +184,10 @@ export class NotchIndicator {
 
   private create(): void {
     const placement = computeNotchPlacement();
+    const initialFrame = resolveNotchWindowFrame(
+      placement,
+      placement.fromAppKit ? getWindowReferenceScreenHeight(null) : null,
+    );
     const window = new BrowserWindow({
       title: "Kip Indicator",
       html: HTML,
@@ -189,12 +196,7 @@ export class NotchIndicator {
       hidden: true,
       activate: false,
       renderer: "native",
-      frame: {
-        x: placement.x,
-        y: 0,
-        width: placement.width,
-        height: placement.height,
-      },
+      frame: initialFrame,
       styleMask: {
         Borderless: true,
         Resizable: false,
@@ -203,15 +205,18 @@ export class NotchIndicator {
       },
     });
     this.window = window;
+    this.lastFrame = initialFrame;
 
     if (isNSWindow(window.ptr)) {
       setPropertiesOnMainThread(window.ptr, {
         level: STATUS_WINDOW_LEVEL,
         collectionBehavior: COLLECTION_BEHAVIOR,
         hasShadow: 0,
+        animationBehavior: NOTCH_ANIMATION_BEHAVIOR,
+        ignoresMouseEvents: 1,
       });
     }
-    this.position();
+    this.position(placement);
 
     window.webview.on("dom-ready", () => {
       this.ready = true;
@@ -230,25 +235,15 @@ export class NotchIndicator {
    * `refScreenHeight - appKitY - height` lands on the exact AppKit Y even on
    * multi-display setups where the notched screen is not primary.
    */
-  private position(): void {
+  private position(precomputed?: NotchPlacement): void {
     const window = this.window;
     if (!window) return;
-    const placement = computeNotchPlacement();
-    let electrobunY = placement.y;
-    if (placement.fromAppKit) {
-      const refHeight = getWindowReferenceScreenHeight(window.ptr);
-      if (refHeight !== null) {
-        electrobunY = refHeight - placement.y - placement.height;
-      } else {
-        electrobunY = 0;
-      }
-    }
-    window.setFrame(
-      placement.x,
-      electrobunY,
-      placement.width,
-      placement.height,
-    );
+    const placement = precomputed ?? computeNotchPlacement();
+    const refHeight = placement.fromAppKit
+      ? getWindowReferenceScreenHeight(window.ptr)
+      : null;
+    const nextFrame = resolveNotchWindowFrame(placement, refHeight);
+    this.lastFrame = syncWindowFrame(window, this.lastFrame, nextFrame);
   }
 
   set(state: NotchState): void {
@@ -259,14 +254,11 @@ export class NotchIndicator {
 
   /** Closes the hidden indicator window so it does not keep the app alive on exit. */
   dispose(): void {
-    if (this.hideTimer) {
-      clearTimeout(this.hideTimer);
-      this.hideTimer = null;
-    }
     const window = this.window;
     this.window = null;
     this.ready = false;
     this.visible = false;
+    this.lastFrame = null;
     if (!window) return;
     try {
       window.close();
@@ -281,28 +273,26 @@ export class NotchIndicator {
     if (this.state === "idle") {
       if (this.ready)
         window.webview.executeJavascript(`window.kipSetState("idle")`);
-      if (this.visible && !this.hideTimer) {
-        this.hideTimer = setTimeout(() => {
-          this.hideTimer = null;
-          if (this.state !== "idle") return;
-          window.hide();
-          this.visible = false;
-        }, HIDE_DELAY_MS);
+      if (this.visible) {
+        if (isNSWindow(window.ptr)) {
+          setPropertiesOnMainThread(window.ptr, { ignoresMouseEvents: 1 });
+        }
+        window.hide();
+        this.visible = false;
       }
       return;
-    }
-    if (this.hideTimer) {
-      clearTimeout(this.hideTimer);
-      this.hideTimer = null;
-    }
-    if (!this.visible) {
-      this.position();
-      window.showInactive();
-      this.visible = true;
     }
     if (this.ready)
       window.webview.executeJavascript(
         `window.kipSetState(${JSON.stringify(this.state)})`,
       );
+    if (!this.visible) {
+      this.position();
+      if (isNSWindow(window.ptr)) {
+        setPropertiesOnMainThread(window.ptr, { ignoresMouseEvents: 0 });
+      }
+      window.showInactive();
+      this.visible = true;
+    }
   }
 }

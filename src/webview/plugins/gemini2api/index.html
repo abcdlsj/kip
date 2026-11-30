@@ -1,9 +1,28 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>gemini2api</title>
+    <script>
+      (() => {
+        try {
+          const stored = localStorage.getItem("kip.theme");
+          const mode =
+            stored === "light" || stored === "dark" || stored === "system"
+              ? stored
+              : "system";
+          const theme =
+            mode === "system"
+              ? matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light"
+              : mode;
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+        } catch {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
