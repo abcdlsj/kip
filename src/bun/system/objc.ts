@@ -6,12 +6,24 @@
  * Object pointers travel as u64 BigInts: tagged pointers (small NSNumbers,
  * short NSStrings) use the high bits and do not fit in a JS number.
  */
-import { dlopen, FFIType } from "bun:ffi";
+import { dlopen, FFIType, ptr } from "bun:ffi";
 
 const LIBOBJC = "/usr/lib/libobjc.A.dylib";
+const APPKIT = "/System/Library/Frameworks/AppKit.framework/AppKit";
 type Id = bigint;
 type Signature = { args: FFIType[]; returns: FFIType };
 type MsgSend = (...args: unknown[]) => unknown;
+
+let appKitLoaded = false;
+function ensureAppKitLoaded(): void {
+  if (appKitLoaded || process.platform !== "darwin") return;
+  appKitLoaded = true;
+  try {
+    dlopen(APPKIT, { NSApplicationLoad: { args: [], returns: FFIType.bool } });
+  } catch {
+    // Already linked by Electrobun host binary.
+  }
+}
 
 const runtime =
   process.platform === "darwin"
@@ -230,6 +242,120 @@ export function getWindowReferenceScreenHeight(
     return frame ? frame.height : null;
   } catch {
     return null;
+  } finally {
+    runtime.objc_autoreleasePoolPop(pool);
+  }
+}
+
+function setViewFrameOnMainThread(
+  view: Id,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): void {
+  const setFrameSel = sel("setFrame:");
+  const sig = send(view, "methodSignatureForSelector:", setFrameSel);
+  if (!sig) return;
+  const inv = send(cls("NSInvocation"), "invocationWithMethodSignature:", sig);
+  if (!inv) return;
+  send(inv, "setTarget:", view);
+  send(inv, "setSelector:", setFrameSel);
+  const rectBuf = new Float64Array([x, y, width, height]);
+  const setArg = msgSend({
+    args: [U, U, FFIType.ptr, FFIType.i64],
+    returns: FFIType.void,
+  });
+  setArg(inv, sel("setArgument:atIndex:"), ptr(rectBuf), 2n);
+  send(inv, "retainArguments");
+  const perform = msgSend({
+    args: [U, U, U, U, FFIType.bool],
+    returns: FFIType.void,
+  });
+  perform(
+    inv,
+    sel("performSelectorOnMainThread:withObject:waitUntilDone:"),
+    sel("invoke"),
+    0n,
+    true,
+  );
+}
+
+const NS_WINDOW_STYLE_MASK_TITLED = 1n;
+const NS_WINDOW_STYLE_MASK_FULL_SCREEN = 1n << 14n;
+
+/**
+ * Aligns native macOS traffic lights vertically on `headerHeight` at `leftInset`
+ * without attaching an NSToolbar (which inflates window corners on macOS 26 Tahoe)
+ * and without Electrobun's relative `trafficLightOffset` delta/28pt clamp.
+ */
+export function alignTrafficLightsOnMainThread(
+  windowPtr: unknown,
+  headerHeight: number,
+  leftInset: number,
+): boolean {
+  if (!runtime || !windowPtr) return false;
+  ensureAppKitLoaded();
+  const pool = runtime.objc_autoreleasePoolPush();
+  try {
+    const win = toId(windowPtr);
+    if (!win || !isNSWindow(win)) return false;
+    const styleMask = send(win, "styleMask");
+    if ((styleMask & NS_WINDOW_STYLE_MASK_TITLED) === 0n) return false;
+    if ((styleMask & NS_WINDOW_STYLE_MASK_FULL_SCREEN) !== 0n) return false;
+
+    const closeBtn = send(win, "standardWindowButton:", 0n);
+    const miniBtn = send(win, "standardWindowButton:", 1n);
+    const zoomBtn = send(win, "standardWindowButton:", 2n);
+    if (!closeBtn || !miniBtn || !zoomBtn) return false;
+
+    const titlebarView = send(closeBtn, "superview");
+    const container = titlebarView ? send(titlebarView, "superview") : 0n;
+    const themeFrame = container ? send(container, "superview") : 0n;
+    if (!titlebarView || !container || !themeFrame) return false;
+
+    const cFrame = parseRect(kvcDescription(container, "frame"));
+    const tfBounds = parseRect(kvcDescription(themeFrame, "bounds"));
+    const closeFrame = parseRect(kvcDescription(closeBtn, "frame"));
+    const miniFrame = parseRect(kvcDescription(miniBtn, "frame"));
+    if (!cFrame || !tfBounds || !closeFrame || !miniFrame) return false;
+    if (cFrame.height <= 0 || closeFrame.height <= 0) return false;
+
+    const targetOriginY = tfBounds.height - headerHeight;
+    if (
+      Math.abs(cFrame.y - targetOriginY) > 0.5 ||
+      Math.abs(cFrame.height - headerHeight) > 0.5
+    ) {
+      setViewFrameOnMainThread(
+        container,
+        cFrame.x,
+        targetOriginY,
+        cFrame.width,
+        headerHeight,
+      );
+    }
+
+    const tbBounds = parseRect(kvcDescription(titlebarView, "bounds"));
+    if (!tbBounds) return false;
+    const topInset = Math.round((headerHeight - closeFrame.height) / 2);
+    const targetY = Math.round(tbBounds.height - topInset - closeFrame.height);
+    const rawPitch = miniFrame.x - closeFrame.x;
+    const pitch = rawPitch > 0 ? rawPitch : 20;
+
+    const buttons: Id[] = [closeBtn, miniBtn, zoomBtn];
+    for (let i = 0; i < buttons.length; i += 1) {
+      const btn = buttons[i];
+      if (!btn) continue;
+      const bf = parseRect(kvcDescription(btn, "frame"));
+      if (!bf) continue;
+      const targetX = leftInset + pitch * i;
+      if (Math.abs(bf.x - targetX) > 0.5 || Math.abs(bf.y - targetY) > 0.5) {
+        setViewFrameOnMainThread(btn, targetX, targetY, bf.width, bf.height);
+      }
+    }
+    return true;
+  } catch {
+    return false;
   } finally {
     runtime.objc_autoreleasePoolPop(pool);
   }

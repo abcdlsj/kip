@@ -105,14 +105,14 @@ export function Sidebar() {
       transition={{ type: "spring", stiffness: 420, damping: 34, mass: 0.8 }}
       className="relative z-20 flex h-full shrink-0 flex-col overflow-hidden bg-[var(--bg-sidebar)]"
     >
-      {/* Traffic lights sit on the left of this strip on macOS. */}
-      <div className="drag-region flex h-[44px] shrink-0 items-center justify-end gap-0.5 px-2.5">
+      {/* Traffic lights sit on the left of this 52px strip on macOS (center y=26px, matching inset TopBar). */}
+      <div className="drag-region electrobun-webkit-app-region-drag flex h-[52px] shrink-0 items-center justify-end gap-0.5 px-2.5">
         {!collapsed && (
           <>
             <button
               type="button"
               onClick={() => setCommandOpen(true)}
-              className="btn-icon no-drag h-7 w-7 rounded-[7px]"
+              className="btn-icon no-drag electrobun-webkit-app-region-no-drag h-7 w-7 rounded-[7px]"
               aria-label="Command palette"
               title={`Search & commands (${modShortcut("K")})`}
             >
@@ -121,7 +121,7 @@ export function Sidebar() {
             <button
               type="button"
               onClick={() => void toggleSidebar()}
-              className="btn-icon no-drag h-7 w-7 rounded-[7px]"
+              className="btn-icon no-drag electrobun-webkit-app-region-no-drag h-7 w-7 rounded-[7px]"
               aria-label="Collapse sidebar"
               title={`Collapse sidebar (${modShortcut("B")})`}
             >

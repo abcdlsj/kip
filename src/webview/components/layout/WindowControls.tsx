@@ -18,10 +18,10 @@ export function WindowControls() {
   };
 
   return (
-    <div className="-mr-3 flex h-11 shrink-0 items-stretch">
+    <div className="-mr-3 flex h-10 shrink-0 items-stretch">
       <button
         onClick={control("minimize")}
-        className="no-drag flex w-[46px] items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)]"
+        className="no-drag electrobun-webkit-app-region-no-drag flex w-[46px] items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)]"
         aria-label="Minimize"
         title="Minimize"
       >
@@ -29,7 +29,7 @@ export function WindowControls() {
       </button>
       <button
         onClick={control("maximize")}
-        className="no-drag flex w-[46px] items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)]"
+        className="no-drag electrobun-webkit-app-region-no-drag flex w-[46px] items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)]"
         aria-label={maximized ? "Restore" : "Maximize"}
         title={maximized ? "Restore" : "Maximize"}
       >
@@ -51,7 +51,7 @@ export function WindowControls() {
       </button>
       <button
         onClick={control("close")}
-        className="no-drag flex w-[46px] items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-[#c42b1c] hover:text-white"
+        className="no-drag electrobun-webkit-app-region-no-drag flex w-[46px] items-center justify-center text-[var(--text-secondary)] transition-colors hover:bg-[#c42b1c] hover:text-white"
         aria-label="Close"
         title="Close"
       >

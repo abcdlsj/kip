@@ -86,7 +86,8 @@ export function TopBar({ workspace, thread, usage, scrolled }: TopBarProps) {
   };
 
   // Only macOS reserves space for traffic lights on the left when sidebar is collapsed.
-  const leftPadding = collapsed ? (isMac ? "pl-[84px]" : "pl-3") : "pl-4";
+  // Inset <main> adds ml-1.5 (6px) and open button has -ml-1 (-4px) -> 88px clearance (76pt right edge + 12px).
+  const leftPadding = collapsed ? (isMac ? "pl-[86px]" : "pl-3") : "pl-4";
 
   return (
     <header
@@ -98,7 +99,7 @@ export function TopBar({ workspace, thread, usage, scrolled }: TopBarProps) {
           return;
         void request("windowControl", { action: "maximize" });
       }}
-      className={`drag-region absolute inset-x-0 top-0 z-10 flex h-11 items-center gap-2 pr-3 transition-colors ${
+      className={`drag-region electrobun-webkit-app-region-drag absolute inset-x-0 top-0 z-10 flex h-10 items-center gap-2 pr-3 transition-colors ${
         scrolled ? "border-b hairline" : "border-b border-transparent"
       } ${leftPadding}`}
       style={{
@@ -111,14 +112,14 @@ export function TopBar({ workspace, thread, usage, scrolled }: TopBarProps) {
         <button
           type="button"
           onClick={() => void toggleSidebar()}
-          className="btn-icon no-drag -ml-1 h-7 w-7 rounded-[7px]"
+          className="btn-icon no-drag electrobun-webkit-app-region-no-drag -ml-1 h-7 w-7 rounded-[7px]"
           aria-label="Open sidebar"
           title={`Open sidebar (${modShortcut("B")})`}
         >
           <PanelLeftOpen size={15} strokeWidth={1.5} />
         </button>
       )}
-      <div className="no-drag flex min-w-0 items-center gap-1.5 text-[13px] text-[var(--text-muted)]">
+      <div className="no-drag electrobun-webkit-app-region-no-drag flex min-w-0 items-center gap-1.5 text-[13px] text-[var(--text-muted)]">
         <span
           className="max-w-[160px] truncate"
           title={workspace ? compactHomePath(workspace.rootPath) : undefined}
@@ -139,7 +140,7 @@ export function TopBar({ workspace, thread, usage, scrolled }: TopBarProps) {
           </>
         )}
       </div>
-      <div className="no-drag ml-auto flex items-center gap-1">
+      <div className="no-drag electrobun-webkit-app-region-no-drag ml-auto flex items-center gap-1">
         {collapsed && <UpdatePill compact />}
         {thread && changes && (
           <ChangesChip

@@ -17,6 +17,7 @@ import type { AgentStreamEnvelope } from "../shared/types";
 import { triggerSync } from "./sync/s3-sync";
 import { prepareCefUserDataDir } from "./system/cef-guard";
 import { NotchIndicator, type NotchState } from "./system/notch";
+import { alignTrafficLightsOnMainThread } from "./system/objc";
 import { applyWindowsDpiAwareness } from "./system/windows-dpi";
 import { defaultUpdateCacheDir, UpdateManager } from "./updater";
 import { PluginWindows } from "./plugins/windows";
@@ -289,6 +290,9 @@ ApplicationMenu.setApplicationMenu([
 await prepareCefProfile(updateChannel);
 const viewUrl = await resolveViewUrl(updateChannel);
 
+const MAIN_HEADER_HEIGHT = 52;
+const MAIN_TRAFFIC_LIGHT_LEFT = 16;
+
 function createMainWindow(): BrowserWindow {
   const win = new BrowserWindow({
     title: "Kip",
@@ -296,10 +300,19 @@ function createMainWindow(): BrowserWindow {
     rpc,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "hidden",
     renderer: process.platform === "darwin" ? "cef" : "native",
-    trafficLightOffset: { x: 16, y: 18 },
     frame: { x: 120, y: 90, width: 1180, height: 780 },
   });
   windowRef.current = win;
+
+  const alignTrafficLights = (): void => {
+    if (process.platform !== "darwin") return;
+    alignTrafficLightsOnMainThread(
+      win.ptr,
+      MAIN_HEADER_HEIGHT,
+      MAIN_TRAFFIC_LIGHT_LEFT,
+    );
+  };
+  alignTrafficLights();
 
   // Wire close immediately so an early close cannot strand a windowless process.
   win.on("close", () => {
@@ -310,15 +323,18 @@ function createMainWindow(): BrowserWindow {
   // Windows and Linux draw their own window buttons, so the view needs to know
   // whether the window is maximized to pick the right icon.
   const pushWindowState = (): void => {
+    alignTrafficLights();
     rpc.send.windowState({ maximized: win.isMaximized() });
   };
   win.on("resize", pushWindowState);
   win.on("focus", () => {
+    alignTrafficLights();
     attention.focused = true;
     attention.done.clear();
     refreshNotch();
   });
   win.on("blur", () => {
+    alignTrafficLights();
     attention.focused = false;
     refreshNotch();
   });
@@ -326,6 +342,7 @@ function createMainWindow(): BrowserWindow {
   try {
     win.show();
     win.activate();
+    alignTrafficLights();
   } catch {
     // Best-effort foreground activation.
   }
