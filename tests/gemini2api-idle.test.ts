@@ -127,4 +127,26 @@ describe("gemini2api idle pause", () => {
     expect(formatDelay(2 * 60 * 60_000)).toBe("2h");
     expect(formatDelay(90 * 60_000)).toBe("1.5h");
   });
+
+  test("reports when it will pause and that it paused", async () => {
+    const { guard, live } = harness({});
+    expect(guard.snapshot()).toMatchObject({ pausesAt: null, pausedAt: null });
+
+    const before = Date.now();
+    guard.touch();
+    const armed = guard.snapshot();
+    expect(armed.pausesAt).toBeGreaterThanOrEqual(before + 60_000);
+    expect(armed.pausedAt).toBeNull();
+
+    await fire(live()[0]!);
+    const paused = guard.snapshot();
+    expect(paused.pausesAt).toBeNull();
+    expect(paused.pausedAt).not.toBeNull();
+
+    // A later touch re-arms but keeps the pause on record until a manual cancel.
+    guard.touch();
+    expect(guard.snapshot().pausedAt).not.toBeNull();
+    guard.cancel();
+    expect(guard.snapshot()).toMatchObject({ pausesAt: null, pausedAt: null });
+  });
 });

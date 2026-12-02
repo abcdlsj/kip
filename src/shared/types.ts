@@ -171,6 +171,37 @@ export interface PluginField {
   options?: { value: string; label: string; help?: string }[];
 }
 
+/**
+ * How a plugin's background service reads at a glance. The plugin owns the
+ * meaning; the host only renders the tone, label and detail it is handed.
+ */
+export type PluginServiceTone = "ok" | "busy" | "idle" | "warn" | "error" | "off";
+
+export interface PluginServiceStatus {
+  /** Plugin-defined key, e.g. "running", "idle", "paused". */
+  state: string;
+  tone: PluginServiceTone;
+  /** One or two words: "Running", "Paused". */
+  label: string;
+  /** What it is doing or will do next: "2 requests in flight". */
+  detail?: string | null;
+  /** Epoch ms of the next automatic transition (e.g. an idle pause). */
+  until?: number | null;
+}
+
+/**
+ * Lifecycle phases a gateway plugin reports during a run. `ready` and
+ * `recovered` clear the notice; the rest are shown until replaced.
+ */
+export type GatewayStatusPhase =
+  | "starting"
+  | "waiting"
+  | "ready"
+  | "restarting"
+  | "recovered"
+  | "degraded"
+  | "unhealthy";
+
 /** A plugin as the view sees it: what to render, not how it works. */
 export interface PluginSummary {
   id: string;
@@ -193,6 +224,8 @@ export interface PluginSummary {
   accepted: boolean;
   /** The plugin can open its own window; the Plugins page offers a button. */
   hasWindow: boolean;
+  /** The plugin's background service, when it runs one. */
+  service?: PluginServiceStatus | null;
 }
 
 /** The catalog the Plugins page renders, plus the liability notice above it. */
@@ -320,10 +353,14 @@ export type AgentStreamEvent =
   | {
       kind: "gateway_status";
       providerId: string;
-      phase: "restarting" | "recovered" | "degraded" | "unhealthy";
+      phase: GatewayStatusPhase;
       message: string;
       attempt?: number;
       maxAttempts?: number;
+      /** Epoch ms when this phase began, so the view can show elapsed time. */
+      startedAt?: number;
+      /** How long this phase may last before the host gives up on it. */
+      timeoutMs?: number;
     }
   | { kind: "turn_complete" }
   /** A message sent during a run was delivered to the agent. */

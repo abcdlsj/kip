@@ -20,6 +20,7 @@ import { useChatStore } from "../../stores/chat-store";
 import { useUiStore } from "../../stores/ui-store";
 import { useWorkspaceStore } from "../../stores/workspace-store";
 import { MessageTurn } from "./MessageTurn";
+import { formatPhaseProgress } from "../../../shared/plugin-service";
 
 interface ThreadCanvasProps {
   threadId: string | null;
@@ -251,13 +252,19 @@ export function ThreadCanvas({
               ))}
               {view?.gatewayStatus ? (
                 <div className="mt-3 flex items-start gap-2 text-[12.5px] text-[var(--text-muted)]">
-                  <RotateCcw
-                    size={12}
-                    strokeWidth={1.5}
-                    className="mt-[3px] shrink-0"
-                  />
+                  {view.gatewayStatus.phase === "waiting" ||
+                  view.gatewayStatus.phase === "starting" ? (
+                    <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-secondary)] pulse-dot" />
+                  ) : (
+                    <RotateCcw
+                      size={12}
+                      strokeWidth={1.5}
+                      className="mt-[3px] shrink-0"
+                    />
+                  )}
                   <span className="thinking-shimmer leading-[1.5]">
                     {view.gatewayStatus.message}
+                    <PhaseTimer timing={view.gatewayStatus} />
                   </span>
                 </div>
               ) : view?.retry ? (
@@ -324,4 +331,21 @@ export function ThreadCanvas({
       </AnimatePresence>
     </div>
   );
+}
+
+/** " · 35s / 2m", ticking once a second while a gateway phase lasts. */
+function PhaseTimer({
+  timing,
+}: {
+  timing: { startedAt?: number; timeoutMs?: number };
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (timing.startedAt == null) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [timing.startedAt]);
+  const progress = formatPhaseProgress(timing, now);
+  return progress ? <> · {progress}</> : null;
 }

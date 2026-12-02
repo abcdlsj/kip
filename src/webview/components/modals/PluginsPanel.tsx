@@ -23,6 +23,7 @@ import { permissionLabel } from "../../../shared/marketplace";
 import { request } from "../../rpc-client";
 import { useUiStore } from "../../stores/ui-store";
 import { useWorkspaceStore } from "../../stores/workspace-store";
+import { ServiceStatus } from "../plugins/ServiceStatus";
 
 export function PluginsPanel() {
   const refreshProviders = useUiStore((state) => state.refreshProviders);
@@ -54,6 +55,26 @@ export function PluginsPanel() {
       );
     })();
   }, []);
+
+  // A plugin's service changes on its own (a run starts, an idle pause fires);
+  // refresh just that part while the panel is open.
+  const watchesService = plugins.some((plugin) => plugin.service != null);
+  useEffect(() => {
+    if (!watchesService) return;
+    const timer = setInterval(() => {
+      void request("listPlugins", undefined).then((list) => {
+        const byId = new Map(list.map((plugin) => [plugin.id, plugin.service]));
+        setPlugins((current) =>
+          current.map((plugin) =>
+            byId.has(plugin.id)
+              ? { ...plugin, service: byId.get(plugin.id) ?? null }
+              : plugin,
+          ),
+        );
+      });
+    }, 5_000);
+    return () => clearInterval(timer);
+  }, [watchesService]);
 
   const setValue = (pluginId: string, field: string, value: string) => {
     setValues((current) => ({
@@ -329,6 +350,11 @@ function PluginCard({
           <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
             {market.summary}
           </p>
+          {plugin.service && (
+            <div className="mt-1">
+              <ServiceStatus service={plugin.service} />
+            </div>
+          )}
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
             {market.permissions.map((permission) => (
               <span

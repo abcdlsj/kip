@@ -130,7 +130,12 @@ export async function runPrintMode(
         );
         break;
       case "gateway_status":
-        if (event.phase === "recovered") {
+        // Per-request waits would print a line for every model call; the
+        // cold start is the one worth a line.
+        if (event.phase === "waiting" || event.phase === "ready") break;
+        if (event.phase === "starting") {
+          writeStatus(dim(`… ${event.message}`));
+        } else if (event.phase === "recovered") {
           writeStatus(`${ok("✓")} ${dim(event.message)}`);
         } else if (event.phase === "restarting") {
           writeStatus(dim(`↻ ${event.message}`));

@@ -1,4 +1,5 @@
 /** The state and actions the gemini2api plugin page and its controller share. */
+import type { PluginServiceStatus } from "../types";
 const TEMPORARY_SUFFIX = /\s*\((?:temporary|temp)\)\s*$/i;
 const TEMPORARY_ID = /[-_](?:temp|temporary)$/i;
 
@@ -109,6 +110,8 @@ export interface GeminiPageState {
   busy: string | null;
   error: GeminiPageError | null;
   watchdog?: GeminiWatchdogState;
+  /** What the gateway is doing now, as the plugin reports it to the host. */
+  service?: PluginServiceStatus | null;
 }
 
 export type GeminiAction =

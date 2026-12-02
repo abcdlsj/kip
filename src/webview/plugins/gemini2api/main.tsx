@@ -18,8 +18,20 @@ import {
 import "../../styles/globals.css";
 import type { GeminiPageState } from "../../../shared/plugins/gemini2api";
 import { connectPluginPage } from "../../lib/plugin-page-client";
+import { ServiceStatus } from "../../components/plugins/ServiceStatus";
 
 function StatusDot({ state }: { state: GeminiPageState }) {
+  if (state.installed && state.service) {
+    return (
+      <ServiceStatus service={state.service}>
+        {state.running && state.port !== null && (
+          <span className="font-mono text-[11.5px] text-[var(--text-muted)]">
+            127.0.0.1:{state.port}
+          </span>
+        )}
+      </ServiceStatus>
+    );
+  }
   const watchdogState = state.external ? undefined : state.watchdog?.state;
   const { label, color } = !state.installed
     ? { label: "Not installed", color: "var(--text-muted)" }

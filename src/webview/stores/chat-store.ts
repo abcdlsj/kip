@@ -5,11 +5,13 @@ import type {
   AgentStreamEvent,
   ChatTurn,
   ContextUsage,
+  GatewayStatusPhase,
   QueuedPrompt,
   RunChanges,
   ToolApprovalPayload,
 } from "../../shared/types";
 import { request } from "../rpc-client";
+import { clearsGatewayNotice } from "../../shared/plugin-service";
 
 export interface ThreadView {
   turns: ChatTurn[];
@@ -24,8 +26,11 @@ export interface ThreadView {
   /** Transient status from a locally managed gateway during a run (e.g. restarting). */
   gatewayStatus: {
     providerId: string;
-    phase: "restarting" | "recovered" | "degraded" | "unhealthy";
+    phase: GatewayStatusPhase;
     message: string;
+    /** Epoch ms the phase began; the view counts up from here. */
+    startedAt?: number;
+    timeoutMs?: number;
   } | null;
   loaded: boolean;
   /** The latest run with undoable file changes (Git workspaces only). */
@@ -285,14 +290,15 @@ export const useChatStore = create<ChatState>()(
             return;
           }
           case "gateway_status": {
-            view.gatewayStatus =
-              event.phase === "recovered"
-                ? null
-                : {
-                    providerId: event.providerId,
-                    phase: event.phase,
-                    message: event.message,
-                  };
+            view.gatewayStatus = clearsGatewayNotice(event.phase)
+              ? null
+              : {
+                  providerId: event.providerId,
+                  phase: event.phase,
+                  message: event.message,
+                  startedAt: event.startedAt,
+                  timeoutMs: event.timeoutMs,
+                };
             return;
           }
           case "turn_complete": {

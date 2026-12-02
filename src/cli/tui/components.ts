@@ -41,6 +41,7 @@ import {
   formatWorkDuration,
 } from "../../shared/duration";
 import { shortPolicyLabel, shortThinkingLabel } from "../args";
+import { formatPhaseProgress } from "../../shared/plugin-service";
 import type { KipTuiTheme } from "./theme";
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -568,6 +569,7 @@ export class WorkingLineComponent implements Component {
   private frame = 0;
   private queuedCount = 0;
   private retryNote: string | null = null;
+  private retryTiming: { startedAt?: number; timeoutMs?: number } = {};
 
   constructor(private theme: KipTuiTheme) {}
 
@@ -585,15 +587,23 @@ export class WorkingLineComponent implements Component {
     this.active = false;
     this.queuedCount = 0;
     this.retryNote = null;
+    this.retryTiming = {};
   }
 
   setQueuedCount(count: number): void {
     this.queuedCount = count;
   }
 
-  /** Shows a pending automatic retry instead of an unexplained spinner. */
-  setRetry(note: string | null): void {
+  /**
+   * Shows a pending retry or gateway phase instead of an unexplained spinner.
+   * With `timing`, the line counts up ("35s / 2m") while the phase lasts.
+   */
+  setRetry(
+    note: string | null,
+    timing: { startedAt?: number; timeoutMs?: number } = {},
+  ): void {
     this.retryNote = note;
+    this.retryTiming = note ? timing : {};
   }
 
   tick(): boolean {
@@ -612,8 +622,11 @@ export class WorkingLineComponent implements Component {
       this.queuedCount > 0
         ? ` ${this.theme.faint("·")} ${this.theme.muted(`${this.queuedCount} queued`)}`
         : "";
+    const progress = formatPhaseProgress(this.retryTiming);
     const status = this.retryNote
-      ? this.retryNote
+      ? progress
+        ? `${this.retryNote} · ${progress}`
+        : this.retryNote
       : elapsed
         ? `Working · ${elapsed}`
         : "Working";

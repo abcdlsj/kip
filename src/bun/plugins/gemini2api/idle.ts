@@ -22,6 +22,19 @@ export interface IdleGuardOptions {
   log(line: string): void;
   /** `setTimeout` in production; injected so tests never wait on a clock. */
   schedule?: (run: () => void, ms: number) => IdleTimer;
+  /** Clock; injected for tests. */
+  now?: () => number;
+  /** Called when the countdown is re-armed, cancelled, or fires. */
+  onChange?: () => void;
+}
+
+export interface IdleSnapshot {
+  /** Epoch ms when the countdown will pause the process, or null when none is armed. */
+  pausesAt: number | null;
+  /** Epoch ms when the countdown last paused the process; cleared by `cancel()`. */
+  pausedAt: number | null;
+  /** The configured delay, or null when pausing is off. */
+  delayMs: number | null;
 }
 
 const defaultSchedule = (run: () => void, ms: number): IdleTimer => {
@@ -33,38 +46,69 @@ const defaultSchedule = (run: () => void, ms: number): IdleTimer => {
 
 export class IdleGuard {
   private timer: IdleTimer | null = null;
+  private pausesAt: number | null = null;
+  private pausedAt: number | null = null;
 
   constructor(private readonly options: IdleGuardOptions) {}
+
+  private now(): number {
+    return this.options.now?.() ?? Date.now();
+  }
+
+  snapshot(): IdleSnapshot {
+    return {
+      pausesAt: this.pausesAt,
+      pausedAt: this.pausedAt,
+      delayMs: this.options.delayMs(),
+    };
+  }
 
   /**
    * Restarts the countdown. Called after a run, after a start, and when the
    * plugin's settings change, because any of those resets what "idle" means.
    */
   touch(): void {
-    this.cancel();
+    this.clearTimer();
     const delay = this.options.delayMs();
-    if (delay === null) return;
-    const schedule = this.options.schedule ?? defaultSchedule;
-    this.timer = schedule(() => {
-      void this.fire(delay);
-    }, delay);
+    if (delay !== null) {
+      const schedule = this.options.schedule ?? defaultSchedule;
+      this.pausesAt = this.now() + delay;
+      this.timer = schedule(() => {
+        void this.fire(delay);
+      }, delay);
+    }
+    this.options.onChange?.();
   }
 
+  /** Stops the countdown and forgets an earlier pause (a manual stop or start). */
   cancel(): void {
+    this.clearTimer();
+    this.pausedAt = null;
+    this.options.onChange?.();
+  }
+
+  private clearTimer(): void {
     this.timer?.cancel();
     this.timer = null;
+    this.pausesAt = null;
   }
 
   private async fire(delay: number): Promise<void> {
     this.timer = null;
+    this.pausesAt = null;
     // A run that began inside the window owns the process; wait out another one.
     if (this.options.busy()) {
       this.touch();
       return;
     }
-    if (!this.options.running()) return;
+    if (!this.options.running()) {
+      this.options.onChange?.();
+      return;
+    }
     await this.options.pause();
+    this.pausedAt = this.now();
     this.options.log(`paused after ${formatDelay(delay)} without a run`);
+    this.options.onChange?.();
   }
 }
 

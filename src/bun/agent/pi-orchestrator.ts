@@ -1305,6 +1305,8 @@ export class KipOrchestrator {
       message: notice.message,
       attempt: notice.attempt,
       maxAttempts: notice.maxAttempts,
+      startedAt: notice.startedAt,
+      timeoutMs: notice.timeoutMs,
     });
   }
 
@@ -1412,9 +1414,27 @@ export class KipOrchestrator {
         (stallTimer as { unref?: () => void }).unref?.();
       };
 
+      // Until the first stream event the run only shows a timer, so say what
+      // it is waiting for and how long it may wait.
+      let waiting = true;
+      const endWaiting = () => {
+        if (!waiting) return;
+        waiting = false;
+        reportStatus({ phase: "ready", message: "" });
+      };
+      reportStatus({
+        phase: "waiting",
+        message: policy.waitingMessage || "Waiting for the local gateway",
+        startedAt: Date.now(),
+        ...(Number.isFinite(firstByteTimeoutMs)
+          ? { timeoutMs: firstByteTimeoutMs }
+          : {}),
+      });
+
       const cleanup = () => {
         clearStallTimer();
         outerSignal?.removeEventListener("abort", onOuterAbort);
+        endWaiting();
       };
 
       armStallTimer(
@@ -1438,6 +1458,9 @@ export class KipOrchestrator {
 
       return wrapMonitoredStream(innerStream, {
         onEvent: (event) => {
+          // pi-ai pushes "start" once the response headers arrive; content
+          // events follow. Either one means the gateway answered.
+          endWaiting();
           if (event.type === "done" || event.type === "error") {
             cleanup();
             if (event.type === "done") {

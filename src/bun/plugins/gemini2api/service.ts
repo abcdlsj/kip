@@ -23,7 +23,7 @@ const DEFAULT_PORT = 8790;
 const MANIFEST_URL =
   "https://github.com/abcdlsj/gemini2api/releases/latest/download/manifest.json";
 // Google may take tens of seconds to hand out a session on a cold start.
-const START_TIMEOUT_MS = 90_000;
+export const START_TIMEOUT_MS = 90_000;
 const LOG_LIMIT = 200;
 /** Two seconds of retries: a process that was just asked to stop needs a moment. */
 const PORT_ATTEMPTS = 8;

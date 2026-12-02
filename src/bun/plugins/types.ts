@@ -1,5 +1,7 @@
 import type {
+  GatewayStatusPhase,
   PluginField,
+  PluginServiceStatus,
   PluginProbeResult,
   ProviderModel,
   ProviderProtocol,
@@ -54,17 +56,17 @@ export interface PluginWindowSpec {
   height?: number;
 }
 
-export type GatewayStatusPhase =
-  | "restarting"
-  | "recovered"
-  | "degraded"
-  | "unhealthy";
+export type { GatewayStatusPhase, PluginServiceStatus };
 
 export interface GatewayStatusNotice {
   phase: GatewayStatusPhase;
   message: string;
   attempt?: number;
   maxAttempts?: number;
+  /** Epoch ms when this phase began; the view counts up from here. */
+  startedAt?: number;
+  /** The deadline for this phase, shown as "12s / 90s". */
+  timeoutMs?: number;
 }
 
 /**
@@ -77,6 +79,8 @@ export interface GatewayRequestPolicy {
   firstByteTimeoutMs: number;
   /** Max silence between consecutive stream events before treating the local stream as stalled. */
   streamIdleTimeoutMs: number;
+  /** Shown while the host waits for the first byte, e.g. "Gemini is thinking". */
+  waitingMessage?: string;
 }
 
 export type GatewayFailureKind =
@@ -196,6 +200,11 @@ export interface GatewayPlugin {
   onRequestSuccess?(context: PluginRuntimeContext): void;
   /** Called after the user saves this plugin's form, so copied-out settings can be re-read. */
   settingsChanged?(context: PluginRuntimeContext): void;
+  /**
+   * The state of a background service this plugin runs, for the host to show
+   * next to the plugin. Return null when there is no service to report.
+   */
+  serviceStatus?(context: PluginRuntimeContext): PluginServiceStatus | null;
   probe(
     values: Record<string, string>,
     context: PluginProbeContext,

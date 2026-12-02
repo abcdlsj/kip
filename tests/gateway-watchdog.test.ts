@@ -597,10 +597,21 @@ describe("gateway watchdog end-to-end recovery", () => {
       const turnErrors = events.filter((e) => e.kind === "turn_error");
 
       expect(text).toContain("Recovered on boot #2");
+      // The cold start and each attempt's wait are reported, then cleared.
       expect(gatewayEvents.map((e) => e.phase)).toEqual([
+        "starting",
+        "ready",
+        "waiting",
+        "ready",
         "restarting",
         "recovered",
+        "waiting",
+        "ready",
       ]);
+      const waiting = gatewayEvents.find((e) => e.phase === "waiting");
+      expect(waiting?.message).toBe("Gemini is thinking");
+      expect(typeof waiting?.startedAt).toBe("number");
+      expect(waiting?.timeoutMs).toBeGreaterThan(0);
       expect(retryEnd).toMatchObject({ attempt: 1, success: true });
       expect(turnErrors).toHaveLength(0);
       expect(readFileSync(bootFile, "utf8").trim()).toBe("2");

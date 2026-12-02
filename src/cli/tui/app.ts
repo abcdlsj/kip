@@ -1245,8 +1245,14 @@ async function runTuiSession(
         return;
       }
       case "gateway_status": {
-        if (event.phase === "restarting") {
-          workingLine.setRetry(event.message);
+        if (
+          event.phase === "restarting" ||
+          event.phase === "starting" ||
+          event.phase === "waiting"
+        ) {
+          workingLine.setRetry(event.message, event);
+        } else if (event.phase === "ready") {
+          workingLine.setRetry(null);
         } else if (event.phase === "recovered") {
           workingLine.setRetry(null);
           addNotice(`↻ ${event.message}`, "ok");

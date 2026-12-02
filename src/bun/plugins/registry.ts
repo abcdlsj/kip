@@ -9,6 +9,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type {
   MarketplaceEntry,
+  PluginServiceStatus,
   PluginSummary,
   ThreadMode,
 } from "../../shared/types";
@@ -276,7 +277,23 @@ export function toPluginSummary(
       plugin.kind === "gateway" &&
       plugin.window !== undefined &&
       plugin.page !== undefined,
+    service: gatewayServiceStatus(database, plugin),
   };
+}
+
+/** What a gateway plugin says about its background service, or null. Never throws. */
+export function gatewayServiceStatus(
+  database: KipDatabase,
+  plugin: KipPlugin,
+): PluginServiceStatus | null {
+  if (plugin.kind !== "gateway" || !plugin.serviceStatus) return null;
+  if (!isPluginAccepted(database, plugin)) return null;
+  try {
+    return plugin.serviceStatus(pluginRuntime(plugin, database)) ?? null;
+  } catch (error) {
+    console.error(`Plugin ${plugin.id}: serviceStatus failed`, error);
+    return null;
+  }
 }
 
 export function pluginSummaries(database: KipDatabase): PluginSummary[] {

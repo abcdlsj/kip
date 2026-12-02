@@ -4,11 +4,12 @@
  *
  * Everything here is plain HTTP against the server the user runs; nothing reaches Google.
  */
-import type { ProviderModel } from "../../shared/types";
+import type { PluginServiceStatus, ProviderModel } from "../../shared/types";
 import { geminiModelName, stallTimeoutMs, DEFAULT_STALL_TIMEOUT_SECONDS } from "../../shared/plugins/gemini2api";
 import type {
   GatewayPlugin,
   GatewayRequestPolicy,
+  GatewayStatusNotice,
   PluginProbeOutcome,
   PluginRuntimeContext,
 } from "./types";
@@ -23,6 +24,7 @@ import {
   log as logLine,
   resolveBinary,
   setExitListener,
+  START_TIMEOUT_MS,
   status as serviceStatus,
   stop,
   type HealthBody,
@@ -114,6 +116,30 @@ let idleContext: PluginRuntimeContext | null = null;
 let inflight = 0;
 /** True when `/health` answered on loopback from a server Kip did not start. */
 let usingExternalServer = false;
+/** Open pages and other observers of `serviceStatus`; told when it may have changed. */
+const serviceListeners = new Set<() => void>();
+
+function notifyService(): void {
+  for (const listener of serviceListeners) {
+    try {
+      listener();
+    } catch {
+      // An observer never breaks the service.
+    }
+  }
+}
+
+function subscribeService(listener: () => void): () => void {
+  serviceListeners.add(listener);
+  return () => {
+    serviceListeners.delete(listener);
+  };
+}
+
+function setInflight(next: number): void {
+  inflight = Math.max(0, next);
+  notifyService();
+}
 
 function isLocallyManaged(
   dataDir: string,
@@ -157,17 +183,18 @@ const watchdog = new GatewayWatchdog({
 setExitListener((code) => {
   watchdog.handleUnexpectedExit(code);
 });
+watchdog.subscribe(notifyService);
 
 /** Test helper: resets module-level watchdog state between isolated test cases. */
 export function resetGeminiWatchdog(): void {
   usingExternalServer = false;
   inflight = 0;
-  idle.cancel();
+  idleGuard.cancel();
   watchdog.resetBudget();
   watchdog.markStopped();
 }
 
-const idle = new IdleGuard({
+const idleGuard = new IdleGuard({
   delayMs: () => {
     const values = idleContext?.values() ?? {};
     if ((values.idlePause ?? "").trim() !== "true") return null;
@@ -188,7 +215,126 @@ const idle = new IdleGuard({
     });
   },
   log: (line) => logLine(line),
+  onChange: notifyService,
 });
+
+function requestsLabel(count: number): string {
+  return count === 1 ? "1 request in flight" : `${count} requests in flight`;
+}
+
+/**
+ * The gateway as one line: whether it is working, idle and when it will pause,
+ * paused until the next run, or stopped. Read by the Plugins page and this
+ * plugin's own window.
+ */
+export function geminiServiceStatus(
+  context: PluginRuntimeContext,
+): PluginServiceStatus | null {
+  const values = context.values();
+  const status = serviceStatus(context.dataDir, values);
+  if (usingExternalServer && !status.running) {
+    return {
+      state: "external",
+      tone: inflight > 0 ? "busy" : "ok",
+      label: "Your server",
+      detail: inflight > 0 ? requestsLabel(inflight) : "started outside Kip",
+    };
+  }
+  if (!status.installed) return null;
+  const health = watchdog.getSnapshot();
+  if (health.state === "restarting") {
+    return {
+      state: "restarting",
+      tone: "warn",
+      label: "Restarting",
+      detail: `attempt ${health.restartCount}/${health.maxRestarts}${health.lastFailure ? ` · ${health.lastFailure}` : ""}`,
+    };
+  }
+  if (health.state === "degraded") {
+    return {
+      state: "degraded",
+      tone: "error",
+      label: "Degraded",
+      detail: `${health.maxRestarts} restarts used; restart it by hand`,
+    };
+  }
+  if (isStarting() || (health.state === "starting" && !status.running)) {
+    return { state: "starting", tone: "busy", label: "Starting", detail: null };
+  }
+  const idle = idleGuard.snapshot();
+  if (status.running) {
+    if (health.state === "unhealthy") {
+      return {
+        state: "unhealthy",
+        tone: "error",
+        label: "Unhealthy",
+        detail: health.lastFailure,
+      };
+    }
+    if (inflight > 0) {
+      return {
+        state: "working",
+        tone: "busy",
+        label: "Working",
+        detail: requestsLabel(inflight),
+      };
+    }
+    if (idle.pausesAt !== null) {
+      return {
+        state: "idle",
+        tone: "ok",
+        label: "Idle",
+        detail: "pauses at",
+        until: idle.pausesAt,
+      };
+    }
+    return {
+      state: "running",
+      tone: "ok",
+      label: "Running",
+      detail: idle.delayMs === null ? "idle pause is off" : null,
+    };
+  }
+  if (idle.pausedAt !== null) {
+    return {
+      state: "paused",
+      tone: "idle",
+      label: "Paused",
+      detail: "wakes on the next request",
+    };
+  }
+  return { state: "stopped", tone: "off", label: "Stopped", detail: null };
+}
+
+/**
+ * Starts the managed process and tells the run it is waiting on a cold start,
+ * so the chat shows "Waking gemini2api" with a timer instead of a bare spinner.
+ */
+async function startWithNotice(
+  context: PluginRuntimeContext,
+  values: Record<string, string>,
+  message: string,
+): Promise<Awaited<ReturnType<typeof ensureRunning>>> {
+  const report = (notice: GatewayStatusNotice) => {
+    try {
+      context.reportStatus?.(notice);
+    } catch {
+      // Status is best-effort.
+    }
+  };
+  report({
+    phase: "starting",
+    message,
+    startedAt: Date.now(),
+    timeoutMs: START_TIMEOUT_MS,
+  });
+  notifyService();
+  try {
+    return await ensureRunning(context.dataDir, values);
+  } finally {
+    report({ phase: "ready", message: "gemini2api is up" });
+  }
+}
 
 function toProviderModel(
   model: RemoteModel,
@@ -265,14 +411,15 @@ export const gemini2apiPlugin: GatewayPlugin = {
         usingExternalServer = false;
         watchdog.resetBudget();
         watchdog.markHealthy();
-        idle.touch();
+        idleGuard.touch();
       },
       onStop: () => {
         watchdog.markStopped();
-        idle.cancel();
+        idleGuard.cancel();
       },
       watchdogState: () => watchdog.getSnapshot(),
-      subscribeWatchdog: (listener) => watchdog.subscribe(listener),
+      serviceStatus: () => geminiServiceStatus(context),
+      subscribe: subscribeService,
     }),
   // Kip restarts the gateway at boot, so a provider saved earlier keeps working.
   start: async (context) => {
@@ -300,10 +447,10 @@ export const gemini2apiPlugin: GatewayPlugin = {
         throw error;
       }
     }
-    idle.touch();
+    idleGuard.touch();
   },
   dispose: () => {
-    idle.cancel();
+    idleGuard.cancel();
     watchdog.dispose();
     return stop();
   },
@@ -315,7 +462,7 @@ export const gemini2apiPlugin: GatewayPlugin = {
    */
   beforeRequest: async (context) => {
     idleContext = context;
-    inflight += 1;
+    setInflight(inflight + 1);
     try {
       const values = context.values();
       const port = managedPort(values);
@@ -331,7 +478,7 @@ export const gemini2apiPlugin: GatewayPlugin = {
         }
       }
       if (isStarting()) {
-        await ensureRunning(context.dataDir, values);
+        await startWithNotice(context, values, "Starting gemini2api");
       }
       let currentHealth = await readHealth(port, key);
       if (currentHealth) {
@@ -368,9 +515,14 @@ export const gemini2apiPlugin: GatewayPlugin = {
               `gemini2api failed after ${snapshot.maxRestarts} automatic restarts. Open Settings → Plugins → gemini2api to inspect logs and restart.`,
             );
           }
+          const wasPaused = idleGuard.snapshot().pausedAt !== null;
           watchdog.markStarting();
           try {
-            const started = await ensureRunning(context.dataDir, values);
+            const started = await startWithNotice(
+              context,
+              values,
+              wasPaused ? "Waking gemini2api from its idle pause" : "Starting gemini2api",
+            );
             watchdog.markHealthy();
             currentHealth = await readHealth(started.port, started.key);
           } catch (error) {
@@ -389,7 +541,7 @@ export const gemini2apiPlugin: GatewayPlugin = {
         );
       }
     } finally {
-      idle.touch();
+      idleGuard.touch();
     }
   },
   requestPolicy: (context): GatewayRequestPolicy | null => {
@@ -401,6 +553,7 @@ export const gemini2apiPlugin: GatewayPlugin = {
     return {
       firstByteTimeoutMs: stallTimeoutMs(values, "firstByteTimeoutSeconds"),
       streamIdleTimeoutMs: stallTimeoutMs(values, "streamIdleTimeoutSeconds"),
+      waitingMessage: "Gemini is thinking",
     };
   },
   beforeAttempt: async (context, signal) => {
@@ -453,12 +606,16 @@ export const gemini2apiPlugin: GatewayPlugin = {
     }
   },
   afterRequest: () => {
-    inflight = Math.max(0, inflight - 1);
-    idle.touch();
+    setInflight(inflight - 1);
+    idleGuard.touch();
+  },
+  serviceStatus: (context) => {
+    idleContext ??= context;
+    return geminiServiceStatus(context);
   },
   settingsChanged: (context) => {
     idleContext = context;
-    idle.touch();
+    idleGuard.touch();
   },
   fields: [
     { name: "host", label: "Host", kind: "text", placeholder: DEFAULT_HOST },
@@ -567,7 +724,7 @@ export const gemini2apiPlugin: GatewayPlugin = {
         root = `http://127.0.0.1:${managed.port}`;
         managedKey = managed.key;
         health = await readHealth(managed.port, managed.key);
-        idle.touch();
+        idleGuard.touch();
       } catch (error) {
         return {
           ok: false,

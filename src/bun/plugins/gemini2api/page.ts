@@ -14,6 +14,7 @@ import {
   type GeminiWatchdogState,
 } from "../../../shared/plugins/gemini2api";
 import { getApiKey } from "../../storage/keychain";
+import type { PluginServiceStatus } from "../../../shared/types";
 import type { PluginPageContext, PluginPageController } from "../types";
 import * as service from "./service";
 
@@ -59,8 +60,10 @@ export interface GeminiPageHooks {
   onStop?: () => void;
   /** Reads the live watchdog state for display in the window. */
   watchdogState?: () => GeminiWatchdogState;
-  /** Subscribes to watchdog transitions so the open page repaints live. */
-  subscribeWatchdog?: (listener: () => void) => () => void;
+  /** The one-line service state (working, idle, paused…) for the status dot. */
+  serviceStatus?: () => PluginServiceStatus | null;
+  /** Subscribes to service and watchdog transitions so the open page repaints live. */
+  subscribe?: (listener: () => void) => () => void;
 }
 
 export function createGeminiPage(
@@ -87,7 +90,7 @@ export function createGeminiPage(
   };
   // New log lines and watchdog transitions arrive while the gateway runs; repaint without polling.
   service.setLogListener(scheduleEmit);
-  const unsubscribeWatchdog = hooks.subscribeWatchdog?.(scheduleEmit) ?? null;
+  const unsubscribeService = hooks.subscribe?.(scheduleEmit) ?? null;
 
   function configured(): Endpoint | null {
     const current = values();
@@ -202,6 +205,7 @@ export function createGeminiPage(
       busy,
       error: surfacedError,
       watchdog: hooks.watchdogState?.(),
+      service: hooks.serviceStatus?.() ?? null,
     };
   }
 
@@ -304,7 +308,7 @@ export function createGeminiPage(
       // The gateway belongs to Kip, not to this window: closing it only stops
       // watching. It ends on Stop, or with the app.
       service.setLogListener(null);
-      unsubscribeWatchdog?.();
+      unsubscribeService?.();
     },
   };
 }
