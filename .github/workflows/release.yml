@@ -80,6 +80,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run icons
       - run: bun run build:view
+      - run: bun run build:cli
       # The workspace CLI, not bunx: build hooks and the extractor/launcher
       # binaries must resolve inside this install, not a bunx cache.
       - run: bun run electrobun build --env=stable
@@ -127,6 +128,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run icons
       - run: bun run build:view
+      - run: bun run build:cli
       # The workspace CLI, not bunx: build hooks and the extractor/launcher
       # binaries must resolve inside this install, not a bunx cache.
       - run: bun run electrobun build --env=stable
@@ -181,6 +183,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run icons
       - run: bun run build:view
+      - run: bun run build:cli
       - run: bun run electrobun build --env=stable
 
       - name: Attach the update archive

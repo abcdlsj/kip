@@ -88,13 +88,15 @@ for (const bundle of new Set(candidates)) {
       ],
       { stdout: "pipe", stderr: "pipe" },
     );
-    if (result.exitCode !== 0) {
+    if (result.exitCode === 0) {
+      renameSync(temp, launcher);
+    } else {
+      // Only the macOS 13 floor depends on vtool. The rename and the re-sign
+      // below still have to happen, or the wrapper ships unsigned.
       console.warn(
-        `Could not patch launcher at ${launcher}; vtool is required for macOS 13 support.`,
+        `Could not lower the minimum macOS version of ${launcher}: ${result.stderr.toString().trim() || `vtool exited ${result.exitCode}`}`,
       );
-      continue;
     }
-    renameSync(temp, launcher);
   }
   renameExecutableToAppName(bundle);
   patchPlist(bundle);
