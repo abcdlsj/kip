@@ -5,8 +5,8 @@
  * Releases CDN (no API rate limit), verifies RFC 8032 Ed25519 signatures via
  * `node:crypto` and streamed SHA-256 digests via `Bun.CryptoHasher`, persists
  * an atomic one-shot `update-handoff.json` before exit, and hands off
- * post-exit atomic `.app` replacement (preserving local macOS signing
- * identities such as `abcdlsj Local Dev`) to a detached helper script.
+ * post-exit atomic `.app` replacement (preserving the local macOS signing
+ * identity, when the installed build was signed with one) to a detached helper script.
  */
 import { spawn } from "node:child_process";
 import { createPublicKey, type KeyObject, verify as cryptoVerify } from "node:crypto";
@@ -476,8 +476,8 @@ async function extractAndVerifyBundle(
 
 /**
  * Detached post-exit macOS updater helper.
- * Preserves local signing identities (e.g. `abcdlsj Local Dev`) when replacing
- * with an ad-hoc release, swaps `.app` atomically via dual-`mv` with rollback,
+ * Preserves the local signing identity when replacing with an ad-hoc release,
+ * swaps `.app` atomically via dual-`mv` with rollback,
  * cleans up staging, and relaunches via `/usr/bin/open`.
  */
 export const MACOS_APPLY_SCRIPT = `#!/bin/sh
