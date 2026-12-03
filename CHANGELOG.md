@@ -1,0 +1,28 @@
+# Changelog
+
+All notable changes to Kip are documented in this file.
+
+Format: a `## [<version>] - <date>` heading per release. The release workflow reads the section
+matching the tag and uses it both as the GitHub Release body and as the in-app update prompt
+(`latest.json` → `notes`). Keep the first ~500 characters user-facing and self-contained — that is
+what the update prompt shows.
+
+If a tag has no matching section here, the workflow falls back to GitHub's generated release
+notes, so a release never ships with an empty body. Adding the section is still preferred.
+
+How to write the next entry — copy the shape below, replace the version and date, and describe
+only what users will notice (no internal refactors, no commit hashes):
+
+    ## [0.2.24] - YYYY-MM-DD
+
+    One sentence that stands on its own — this is what the in-app update prompt shows.
+
+    ### Added
+    - ...
+
+    ### Fixed
+    - ...
+
+Keep that template indented by four spaces. The workflow extracts a section by literal `## ` heading
+match and does not strip HTML comments, so an unindented example heading here would be published as
+release notes for a future tag.
