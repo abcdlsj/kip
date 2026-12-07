@@ -26,3 +26,10 @@ only what users will notice (no internal refactors, no commit hashes):
 Keep that template indented by four spaces. The workflow extracts a section by literal `## ` heading
 match and does not strip HTML comments, so an unindented example heading here would be published as
 release notes for a future tag.
+
+## [0.2.24] - 2026-12-07
+
+Kip 0.2.24 refreshes the app icon to the unified family design; nothing else changes.
+
+### Changed
+- App icon updated to the unified family design.
