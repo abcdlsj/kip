@@ -19,8 +19,13 @@ body {
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.011em;
   user-select: none;
+}
+
+h1, h2, h3 {
+  letter-spacing: -0.02em;
 }
 
 * {
@@ -37,6 +42,11 @@ body {
 
   button {
     cursor: pointer;
+    transition-timing-function: var(--ease-out-quint);
+  }
+
+  button:active:not(:disabled) {
+    transform: scale(0.98);
   }
 
   button:disabled {
