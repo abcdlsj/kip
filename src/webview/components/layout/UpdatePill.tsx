@@ -1,3 +1,5 @@
+import { AlertCircle, ArrowDown, ArrowUp, Loader2, RefreshCw } from "lucide-react";
+import type { ReactNode } from "react";
 import type { UpdateStatus } from "../../../shared/types";
 import { activateUpdate } from "../../lib/auto-update";
 import { useUiStore } from "../../stores/ui-store";
@@ -40,39 +42,46 @@ export function UpdatePill({ compact = false }: UpdatePillProps) {
     status.state === "installing";
 
   const versionLabel = status.latest ?? "";
-  let label: string;
+  let icon: ReactNode;
+  let text: string;
   let title: string;
 
   switch (status.state) {
     case "downloading": {
       const pct = Math.max(0, Math.min(99, status.progress || 0));
-      label = `↓ ${pct}%`;
+      icon = <ArrowDown size={12} strokeWidth={2} aria-hidden="true" />;
+      text = `${pct}%`;
       title = `Downloading v${versionLabel} (${pct}%)`;
       break;
     }
     case "verifying":
-      label = "↓ 99%";
+      icon = <ArrowDown size={12} strokeWidth={2} aria-hidden="true" />;
+      text = "99%";
       title = `Verifying signature for v${versionLabel}…`;
       break;
     case "ready_to_restart":
-      label = `↻ v${versionLabel}`;
+      icon = <RefreshCw size={12} strokeWidth={2} aria-hidden="true" />;
+      text = `v${versionLabel}`;
       title =
         notice ??
         `v${versionLabel} ready — click to save state & restart cleanly`;
       break;
     case "flushing":
     case "installing":
-      label = "↻ …";
+      icon = <Loader2 size={12} strokeWidth={2} className="update-pill-spin" aria-hidden="true" />;
+      text = "…";
       title = `Saving state & restarting into v${versionLabel}…`;
       break;
     case "error":
-      label = `↑ v${versionLabel} !`;
+      icon = <AlertCircle size={12} strokeWidth={2} aria-hidden="true" />;
+      text = `v${versionLabel}`;
       title = status.error
         ? `Update failed: ${status.error} — click to retry`
         : "Update failed — click to retry";
       break;
     default:
-      label = `↑ v${versionLabel}`;
+      icon = <ArrowUp size={12} strokeWidth={2} aria-hidden="true" />;
+      text = `v${versionLabel}`;
       title = status.can_apply
         ? `Update to v${versionLabel} — click to download & restart`
         : `v${versionLabel} available — click to open GitHub release`;
@@ -99,7 +108,8 @@ export function UpdatePill({ compact = false }: UpdatePillProps) {
       title={title}
       onClick={() => void activateUpdate()}
     >
-      {label}
+      {icon}
+      <span>{text}</span>
     </button>
   );
 }
