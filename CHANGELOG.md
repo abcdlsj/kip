@@ -33,3 +33,11 @@ Kip 0.2.24 refreshes the app icon to the unified family design; nothing else cha
 
 ### Changed
 - App icon updated to the unified family design.
+
+## [0.2.25] - 2026-12-09
+
+Kip 0.2.25 refines typography and surface polish with offline Space Grotesk, tabular numerals, subtle top rim highlights, quintic motion, and crisp Lucide SVG icons in the update pill.
+
+### Changed
+- **Visual polish** — adopted offline Space Grotesk typography, tabular numerals for counters and timings, subtle top rim highlights, and quintic press motion.
+- **Crisp SVG icons** — replaced Unicode symbols in the update pill with Lucide SVG icons.
