@@ -548,8 +548,15 @@ if ! /bin/mv "$NEW_TMP" "$TARGET_APP"; then
   exit 1
 fi
 
-/bin/rm -rf "$OLD_TMP" "$STAGE_DIR" || true
-/usr/bin/open "$TARGET_APP"
+/bin/rm -rf "$OLD_TMP" || true
+if ! /usr/bin/open "$TARGET_APP"; then
+  rc=$?
+  echo "[updater] relaunch failed rc=$rc"
+  /bin/mkdir -p "\${HOME}/Library/Logs" 2>/dev/null || true
+  /bin/cp "$LOG_FILE" "\${HOME}/Library/Logs/kip-updater.log" 2>/dev/null || true
+  exit "$rc"
+fi
+/bin/rm -rf "$STAGE_DIR" || true
 `;
 
 function spawnDetachedApplyHelper(
@@ -609,14 +616,20 @@ export class UpdateManager {
   private started = false;
 
   constructor(options: UpdateManagerOptions) {
-    const envVersion = process.env.KIP_UPDATE_TEST_VERSION?.trim();
+    this.isDev = options.isDev ?? false;
+
+    const envVersion = this.isDev
+      ? process.env.KIP_UPDATE_TEST_VERSION?.trim()
+      : undefined;
     this.currentRaw = envVersion || options.appVersion.trim();
     this.currentVer = parseSemver(this.currentRaw);
     const displayVer = this.currentVer
       ? formatSemver(this.currentVer)
       : this.currentRaw;
 
-    const customUrl = process.env.KIP_UPDATE_MANIFEST_URL?.trim();
+    const customUrl = this.isDev
+      ? process.env.KIP_UPDATE_MANIFEST_URL?.trim()
+      : undefined;
     if (customUrl) {
       this.manifestUrl = customUrl;
       this.allowLocalhost = true;
@@ -626,13 +639,13 @@ export class UpdateManager {
     }
 
     const pubkeyB64 =
-      process.env.KIP_UPDATE_TEST_PUBKEY?.trim() || UPDATE_PUBKEY_B64;
+      (this.isDev ? process.env.KIP_UPDATE_TEST_PUBKEY?.trim() : undefined) ||
+      UPDATE_PUBKEY_B64;
     this.pubkey = decodeVerifyingKey(pubkeyB64);
 
     const detected = detectSelfAppBundle(options.execPath);
     this.targetApp = detected.appPath;
     this.selfUpdatable = detected.selfUpdatable;
-    this.isDev = options.isDev ?? false;
     this.onStatus = options.onStatus;
     this.onQuit = options.onQuit;
     this.fetchImpl = options.fetchImpl ?? fetch;

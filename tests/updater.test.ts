@@ -362,6 +362,7 @@ describe("UpdateManager signed manifest check", () => {
       appVersion: "0.2.18",
       dataDir: join(root, "data"),
       cacheDir: join(root, "cache"),
+      isDev: true,
       fetchImpl: fetchMock,
     });
 
@@ -391,6 +392,7 @@ describe("UpdateManager signed manifest check", () => {
       appVersion: "0.2.18",
       dataDir: join(root, "data2"),
       cacheDir: join(root, "cache2"),
+      isDev: true,
       fetchImpl: tamperedFetch,
     });
     const failed = await mgrTampered.check(true);

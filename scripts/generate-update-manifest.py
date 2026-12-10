@@ -128,8 +128,8 @@ def main() -> int:
 
     key_pem = os.environ.get("UPDATE_SIGNING_KEY", "").strip()
     if not key_pem:
-        print("UPDATE_SIGNING_KEY not set; skipping signed update manifest generation.", file=sys.stderr)
-        return 0
+        print("UPDATE_SIGNING_KEY not set; cannot generate signed update manifest.", file=sys.stderr)
+        return 1
 
     version = args.version.lstrip("v")
     out_dir = pathlib.Path(args.out_dir)
