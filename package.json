@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "A quiet, cross-platform desktop assistant built with Electrobun and Pi",
+  "engines": {
+    "bun": ">=1.4.4"
+  },
   "scripts": {
     "icons": "bun run scripts/generate-icon-svg.ts && bun run scripts/generate-icons.ts",
     "dev": "bun run icons && bun run build:view && bun run build:cli && electrobun dev",
