@@ -11,7 +11,10 @@ import type {
   CliTuiLayout,
   ContextUsage,
   CreateThreadInput,
+  CuePresetStatus,
   FileSuggestion,
+  McpServerConfig,
+  McpServerStatus,
   ModelOption,
   PluginMarketplace,
   PluginProbeResult,
@@ -22,6 +25,7 @@ import type {
   RunChanges,
   SendPromptInput,
   SettingsSnapshot,
+  SkillSummary,
   SyncConfig,
   SyncProvider,
   ThemeMode,
@@ -241,6 +245,30 @@ export interface KipRPCSchema {
       getCliStatus: { params: void; response: CliInstallStatus };
       installCli: { params: void; response: CliInstallStatus };
       uninstallCli: { params: void; response: CliInstallStatus };
+
+      /** Model Context Protocol (MCP) server configuration & tool discovery. */
+      listMcpServers: { params: void; response: McpServerStatus[] };
+      saveMcpServer: { params: McpServerConfig; response: McpServerStatus };
+      deleteMcpServer: { params: { id: string }; response: void };
+      testMcpServer: { params: { id: string }; response: McpServerStatus };
+      refreshMcpTools: { params: { id?: string }; response: McpServerStatus[] };
+
+      /** Local & workspace SKILL.md discovery and toggling. */
+      listSkills: {
+        params: { workspaceId?: string };
+        response: SkillSummary[];
+      };
+      setSkillEnabled: {
+        params: { id: string; enabled: boolean; workspaceId?: string };
+        response: SkillSummary[];
+      };
+
+      /** One-click `cue` Computer Use preset & macOS permission boundary check. */
+      getCueStatus: { params: void; response: CuePresetStatus };
+      setCueEnabled: {
+        params: { enabled: boolean; binaryPath?: string; args?: string[] };
+        response: CuePresetStatus;
+      };
     };
     messages: {};
   };

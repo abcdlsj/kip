@@ -13,6 +13,11 @@ import { getDataDir, KipDatabase } from "./storage/db";
 import { ModelRegistry } from "./agent/model-registry";
 import { KipOrchestrator } from "./agent/pi-orchestrator";
 import { createKipRpc } from "./rpc-handler";
+import { McpManager } from "./mcp/manager";
+import {
+  createSkillsContextProvider,
+  createSkillsToolProvider,
+} from "./skills/loader";
 import type { AgentStreamEnvelope } from "../shared/types";
 import { triggerSync } from "./sync/s3-sync";
 import { prepareCefUserDataDir } from "./system/cef-guard";
@@ -110,6 +115,7 @@ const [registry, localVersion, updateChannel] = await Promise.all([
 const streamHolder: { send: (payload: AgentStreamEnvelope) => void } = {
   send: () => {},
 };
+const mcpManager = new McpManager();
 const orchestrator = new KipOrchestrator(
   database,
   registry,
@@ -134,6 +140,9 @@ const orchestrator = new KipOrchestrator(
     clientLabel: "the Kip app",
   },
 );
+orchestrator.toolRegistry.register(mcpManager.createToolProvider());
+orchestrator.toolRegistry.register(createSkillsToolProvider(database));
+orchestrator.contextBuilder.register(createSkillsContextProvider(database));
 
 const windowRef: { current: BrowserWindow | null } = { current: null };
 const updater = new UpdateManager({
@@ -154,6 +163,7 @@ const rpc = createKipRpc({
   database,
   registry,
   orchestrator,
+  mcpManager,
   updater,
   pluginWindows,
   windowRef,
@@ -421,6 +431,11 @@ function shutdown(): Promise<void> {
       await orchestrator.shutdown();
     } catch {
       // The process is exiting; shutdown is best-effort.
+    }
+    try {
+      await mcpManager.dispose();
+    } catch {
+      // Best-effort MCP subprocess teardown.
     }
     try {
       database.close();

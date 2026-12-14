@@ -473,3 +473,96 @@ export interface CliInstallStatus {
   /** One-line shell snippet shown only when the install directory is not in PATH. */
   pathHint?: string;
 }
+
+/** Supported Model Context Protocol transports. */
+export type McpTransportKind = "stdio" | "http" | "sse";
+
+/** Persisted configuration for a single MCP server (`~/.kip/mcp.json`). */
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: McpTransportKind;
+  enabled: boolean;
+  /** Stdio executable path or command name. */
+  command?: string;
+  /** Stdio argument list. */
+  args?: string[];
+  /** Extra environment variables merged into the stdio subprocess. */
+  env?: Record<string, string>;
+  /** Optional working directory for stdio subprocesses. */
+  cwd?: string;
+  /** Endpoint URL for `http` (Streamable HTTP) or `sse` transports. */
+  url?: string;
+  /** Extra HTTP headers (e.g. Authorization) for `http`/`sse` transports. */
+  headers?: Record<string, string>;
+  /** Per-request timeout in milliseconds (clamped 1_000..300_000; default 30_000). */
+  timeoutMs?: number;
+  /** Optional built-in preset tag (e.g. `"cue"` for Computer Use). */
+  preset?: "cue";
+  /** When true, mutating/desktop-control tools from this server are treated as high-risk. */
+  highRisk?: boolean;
+}
+
+export interface McpToolInfo {
+  serverId: string;
+  name: string;
+  qualifiedName: string;
+  description?: string;
+  inputSchema: Record<string, unknown>;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+}
+
+export type McpConnectionState =
+  | "disabled"
+  | "idle"
+  | "connecting"
+  | "connected"
+  | "error";
+
+export interface McpServerStatus {
+  id: string;
+  config: McpServerConfig;
+  state: McpConnectionState;
+  tools: McpToolInfo[];
+  lastError?: string;
+  serverInfo?: { name?: string; version?: string };
+}
+
+export type SkillScope = "user" | "workspace";
+
+export interface SkillSummary {
+  id: string;
+  name: string;
+  description: string;
+  scope: SkillScope;
+  filePath: string;
+  dirPath: string;
+  enabled: boolean;
+  tags?: string[];
+  allowedTools?: string[];
+}
+
+export type MacPermissionState =
+  | "granted"
+  | "denied"
+  | "unknown"
+  | "not_applicable";
+
+export interface ComputerUsePermissions {
+  platform: string;
+  accessibility: MacPermissionState;
+  screenRecording: MacPermissionState;
+  guidance: string[];
+}
+
+export interface CuePresetStatus {
+  enabled: boolean;
+  configured: boolean;
+  serverId: string;
+  binaryPath: string | null;
+  binaryFound: boolean;
+  repoUrl: string;
+  permissions: ComputerUsePermissions;
+  installHint: string;
+}

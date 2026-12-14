@@ -9,6 +9,11 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { ModelRegistry } from "../bun/agent/model-registry";
 import { KipOrchestrator } from "../bun/agent/pi-orchestrator";
 import { hasSessionMessages } from "../bun/agent/session-bridge";
+import { McpManager } from "../bun/mcp/manager";
+import {
+  createSkillsContextProvider,
+  createSkillsToolProvider,
+} from "../bun/skills/loader";
 import {
   afterGatewayRequest,
   beforeGatewayAttempt,
@@ -52,6 +57,7 @@ export class CliRuntime {
   readonly database: KipDatabase;
   readonly registry: ModelRegistry;
   readonly orchestrator: KipOrchestrator;
+  readonly mcpManager: McpManager;
   readonly workspace: Workspace;
   thread: ThreadSummary;
   private listener: StreamListener;
@@ -66,6 +72,7 @@ export class CliRuntime {
     database: KipDatabase;
     registry: ModelRegistry;
     orchestrator: KipOrchestrator;
+    mcpManager: McpManager;
     workspace: Workspace;
     thread: ThreadSummary;
     listener: StreamListener;
@@ -76,6 +83,7 @@ export class CliRuntime {
     this.database = params.database;
     this.registry = params.registry;
     this.orchestrator = params.orchestrator;
+    this.mcpManager = params.mcpManager;
     this.workspace = params.workspace;
     this.thread = params.thread;
     this.listener = params.listener;
@@ -95,6 +103,7 @@ export class CliRuntime {
     const registry = await ModelRegistry.create(database);
 
     let listener: StreamListener = options.onEvent ?? (() => {});
+    const mcpManager = new McpManager();
     const orchestrator = new KipOrchestrator(
       database,
       registry,
@@ -118,6 +127,9 @@ export class CliRuntime {
         clientLabel: "the kip CLI",
       },
     );
+    orchestrator.toolRegistry.register(mcpManager.createToolProvider());
+    orchestrator.toolRegistry.register(createSkillsToolProvider(database));
+    orchestrator.contextBuilder.register(createSkillsContextProvider(database));
 
     const { workspace, created } = ensureWorkspace(database, resolvedCwd);
     const chosenModel = await pickInitialModel(
@@ -178,6 +190,7 @@ export class CliRuntime {
       database,
       registry,
       orchestrator,
+      mcpManager,
       workspace,
       thread,
       listener,
@@ -318,6 +331,11 @@ export class CliRuntime {
       await settleWithin(this.orchestrator.shutdown(), 1_500);
     } catch {
       // Best-effort shutdown.
+    }
+    try {
+      await settleWithin(this.mcpManager.dispose(), 1_500);
+    } catch {
+      // Best-effort MCP subprocess teardown.
     }
     try {
       await settleWithin(disposePlugins(), 1_500);

@@ -15,6 +15,7 @@ import { toPosixPath } from "../system/platform";
 import {
   MUTATING_TOOLS,
   classifyCommand,
+  classifyExternalTool,
   commandApprovalKeys,
   commandPathsOutsideRoot,
   commandTouchesSensitivePath,
@@ -25,6 +26,7 @@ import {
   resolveToolPath,
   summarizeToolCall,
 } from "./tool-policy";
+import { getToolPolicyMeta, type ToolPolicyMetadata } from "./tool-registry";
 
 /** Lifecycle hooks for extending tool execution (snapshots, telemetry, custom guards). */
 export interface ToolHook {
@@ -96,6 +98,7 @@ export class ToolInterceptor {
     const original = tool.execute.bind(tool) as (
       ...args: unknown[]
     ) => Promise<unknown>;
+    const policyMeta = getToolPolicyMeta(tool);
     const label = tool.label;
     const description = tool.description;
     const parameters = tool.parameters;
@@ -126,7 +129,7 @@ export class ToolInterceptor {
           }
         }
         try {
-          await this.authorize(toolCallId, tool.name, args, signal);
+          await this.authorize(toolCallId, tool.name, args, signal, policyMeta);
           const result = (await original(
             toolCallId,
             params,
@@ -234,6 +237,7 @@ export class ToolInterceptor {
     toolName: string,
     args: Record<string, unknown>,
     signal: AbortSignal | undefined,
+    policyMeta?: ToolPolicyMetadata,
   ): Promise<void> {
     const targetPath =
       typeof args.path === "string"
@@ -260,13 +264,22 @@ export class ToolInterceptor {
       (command !== undefined &&
         commandPathsOutsideRoot(command, this.options.workspaceRoot).length >
           0);
-    const isMutation = MUTATING_TOOLS.has(toolName);
 
+    let isMutation = MUTATING_TOOLS.has(toolName);
     let risk: "safe" | "standard" | "high-risk" = "safe";
     if (toolName === "bash") {
       risk = classifyCommand(String(args.command ?? "")).risk;
     } else if (isMutation) {
       risk = "standard";
+    } else if (
+      policyMeta?.source === "mcp" ||
+      policyMeta?.source === "skill" ||
+      toolName.startsWith("mcp__") ||
+      toolName === "load_skill"
+    ) {
+      const classified = classifyExternalTool(toolName, policyMeta);
+      risk = classified.risk;
+      isMutation = classified.isMutation;
     }
 
     let previewDiff: CallMeta["diff"];
@@ -354,7 +367,9 @@ export class ToolInterceptor {
                   ? toPosixPath(
                       relative(this.options.workspaceRoot, targetPath),
                     )
-                  : "",
+                  : policyMeta?.source === "mcp" || toolName.startsWith("mcp__")
+                    ? formatMcpApprovalDetail(toolName, args, policyMeta)
+                    : "",
           risk,
           outsideWorkspace,
           previewDiff,
@@ -415,6 +430,21 @@ export class ToolInterceptor {
 
 function fileApprovalKey(path: string): string {
   return `file:${path}`;
+}
+
+function formatMcpApprovalDetail(
+  toolName: string,
+  args: Record<string, unknown>,
+  policyMeta?: ToolPolicyMetadata,
+): string {
+  const label = policyMeta?.serverId
+    ? `${policyMeta.serverId}/${policyMeta.originalName ?? toolName}`
+    : toolName;
+  const serialized = JSON.stringify(args);
+  if (!serialized || serialized === "{}") return label;
+  const clipped =
+    serialized.length > 240 ? `${serialized.slice(0, 237)}...` : serialized;
+  return `${label} ${clipped}`;
 }
 
 export function blockToRunningTool(block: ToolCallBlock): ToolCallBlock {

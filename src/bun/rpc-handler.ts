@@ -62,11 +62,20 @@ import { connectGoogleDrive, disconnectGoogleDrive } from "./sync/gdrive-sync";
 import { getSyncConfig, triggerSync, updateSyncConfig } from "./sync/s3-sync";
 import type { UpdateManager } from "./updater";
 import { getCliStatus, installCli, uninstallCli } from "./system/cli-installer";
+import type { McpManager } from "./mcp/manager";
+import {
+  discoverSkills,
+  getDisabledSkillIds,
+  setSkillEnabledState,
+  toSkillSummary,
+} from "./skills/loader";
+import { getCuePresetStatus, setCuePresetEnabled } from "./computer-use/cue";
 
 export interface RpcDeps {
   database: KipDatabase;
   registry: ModelRegistry;
   orchestrator: KipOrchestrator;
+  mcpManager: McpManager;
   updater: UpdateManager;
   pluginWindows: PluginWindows;
   windowRef: { current: BrowserWindow | null };
@@ -443,6 +452,35 @@ export function createKipRpc(deps: RpcDeps) {
         getCliStatus: () => getCliStatus(),
         installCli: () => installCli(),
         uninstallCli: () => uninstallCli(),
+
+        listMcpServers: () => deps.mcpManager.listStatuses(),
+        saveMcpServer: (config) => deps.mcpManager.saveServer(config),
+        deleteMcpServer: ({ id }) => deps.mcpManager.deleteServer(id),
+        testMcpServer: ({ id }) => deps.mcpManager.testServer(id),
+        refreshMcpTools: ({ id }) => deps.mcpManager.refreshTools(id),
+
+        listSkills: ({ workspaceId }) => {
+          const workspaceRoot = workspaceId
+            ? deps.database.getWorkspace(workspaceId)?.rootPath
+            : undefined;
+          return discoverSkills({
+            workspaceRoot,
+            disabledIds: getDisabledSkillIds(deps.database),
+          }).map(toSkillSummary);
+        },
+        setSkillEnabled: ({ id, enabled, workspaceId }) => {
+          setSkillEnabledState(deps.database, id, enabled);
+          const workspaceRoot = workspaceId
+            ? deps.database.getWorkspace(workspaceId)?.rootPath
+            : undefined;
+          return discoverSkills({
+            workspaceRoot,
+            disabledIds: getDisabledSkillIds(deps.database),
+          }).map(toSkillSummary);
+        },
+
+        getCueStatus: () => getCuePresetStatus(deps.mcpManager),
+        setCueEnabled: (input) => setCuePresetEnabled(deps.mcpManager, input),
       },
       messages: {},
     },

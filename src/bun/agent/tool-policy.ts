@@ -406,9 +406,69 @@ export function summarizeToolCall(
       return `Found files ${String(args.pattern ?? "")}`.trim();
     case "ls":
       return `Listed ${pathValue || basename(workspaceRoot)}`;
-    default:
+    case "load_skill": {
+      const skillName =
+        typeof args.name === "string" ? args.name.trim() : "skill";
+      return `Loaded skill ${skillName}`;
+    }
+    default: {
+      if (toolName.startsWith("mcp__")) {
+        const parts = toolName.split("__");
+        const server = parts[1] || "mcp";
+        const action = parts.slice(2).join("__") || toolName;
+        return `MCP ${server}: ${action}`;
+      }
       return `Called ${toolName}`;
+    }
   }
 }
 
 export const MUTATING_TOOLS = new Set(["write", "edit"]);
+
+export interface ExternalToolRiskInput {
+  source?: "builtin" | "mcp" | "skill";
+  originalName?: string;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  highRiskServer?: boolean;
+}
+
+const HIGH_RISK_MCP_ACTION =
+  /(?:^|[_-])(click|double_click|right_click|type|write|input|key|hotkey|press|drag|drop|scroll|move_mouse|mouse|exec|run|shell|eval|delete|remove|rm|kill|terminate|submit|send|dispatch|launch|open_app|focus|clipboard_write|paste)(?:$|[_-])/i;
+
+/**
+ * Classifies dynamic external tools (Skills, MCP, Computer Use) so mutating or
+ * desktop-control actions never silently bypass Kip's approval boundary.
+ */
+export function classifyExternalTool(
+  toolName: string,
+  meta?: ExternalToolRiskInput,
+): { risk: CommandRisk; isMutation: boolean } {
+  if (meta?.source === "skill" || toolName === "load_skill") {
+    return { risk: "safe", isMutation: false };
+  }
+
+  const isMcp = meta?.source === "mcp" || toolName.startsWith("mcp__");
+  if (!isMcp) {
+    return { risk: "safe", isMutation: false };
+  }
+
+  const targetName = meta?.originalName ?? toolName;
+
+  if (meta?.destructiveHint === true) {
+    return { risk: "high-risk", isMutation: true };
+  }
+
+  if (meta?.highRiskServer) {
+    if (meta.readOnlyHint === true && !HIGH_RISK_MCP_ACTION.test(targetName)) {
+      return { risk: "standard", isMutation: false };
+    }
+    return { risk: "high-risk", isMutation: true };
+  }
+
+  if (meta?.readOnlyHint === true) {
+    return { risk: "safe", isMutation: false };
+  }
+
+  return { risk: "standard", isMutation: true };
+}

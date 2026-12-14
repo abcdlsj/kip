@@ -20,6 +20,32 @@ import { nonInteractiveEnv } from "../system/platform";
 
 export type AnyToolDefinition = ToolDefinition<never, unknown>;
 
+/** Safety metadata attached out-of-band to dynamic tools (MCP, Skills, Computer Use). */
+export interface ToolPolicyMetadata {
+  source: "builtin" | "mcp" | "skill";
+  serverId?: string;
+  originalName?: string;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  highRiskServer?: boolean;
+}
+
+const toolMetaStore = new WeakMap<object, ToolPolicyMetadata>();
+
+export function attachToolPolicyMeta<T extends AnyToolDefinition>(
+  tool: T,
+  meta: ToolPolicyMetadata,
+): T {
+  toolMetaStore.set(tool, meta);
+  return tool;
+}
+
+export function getToolPolicyMeta(
+  tool: AnyToolDefinition,
+): ToolPolicyMetadata | undefined {
+  return toolMetaStore.get(tool);
+}
+
 export interface AgentToolContext {
   threadId: string;
   workspaceId: string;
