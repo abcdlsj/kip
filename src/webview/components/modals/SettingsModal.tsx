@@ -5,9 +5,11 @@ import {
   Check,
   Cloud,
   Palette,
+  Plug,
   Puzzle,
   RotateCw,
   ShieldCheck,
+  Sparkles,
   Terminal,
   X,
 } from "lucide-react";
@@ -20,12 +22,16 @@ import { activateUpdate, checkForUpdatesNow } from "../../lib/auto-update";
 import { modShortcut } from "../../lib/platform";
 import { useUiStore } from "../../stores/ui-store";
 import { CliPanel } from "./CliPanel";
+import { McpPanel } from "./McpPanel";
 import { PluginsPanel } from "./PluginsPanel";
 import { ProvidersPanel } from "./ProvidersPanel";
+import { SkillsPanel } from "./SkillsPanel";
 import { SyncPanel } from "./SyncPanel";
 
 const TABS = [
   { id: "providers", label: "Providers", icon: Boxes },
+  { id: "mcp", label: "MCP & Cue", icon: Plug },
+  { id: "skills", label: "Skills", icon: Sparkles },
   { id: "plugins", label: "Plugins", icon: Puzzle },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "safety", label: "Safety", icon: ShieldCheck },
@@ -159,6 +165,8 @@ export function SettingsModal() {
               </button>
             </Dialog.Close>
             {tab === "providers" && <ProvidersPanel providers={providers} />}
+            {tab === "mcp" && <McpPanel />}
+            {tab === "skills" && <SkillsPanel />}
             {tab === "plugins" && <PluginsPanel />}
             {tab === "appearance" && (
               <div>

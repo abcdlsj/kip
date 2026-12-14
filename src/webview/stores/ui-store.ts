@@ -13,7 +13,14 @@ import { request } from "../rpc-client";
 import { applyTheme, watchSystemTheme } from "../lib/theme";
 
 type SettingsTab =
-  "providers" | "plugins" | "appearance" | "safety" | "tui" | "sync";
+  | "providers"
+  | "mcp"
+  | "skills"
+  | "plugins"
+  | "appearance"
+  | "safety"
+  | "tui"
+  | "sync";
 
 interface UiState {
   settings: SettingsSnapshot | null;

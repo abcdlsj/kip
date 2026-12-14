@@ -18,6 +18,18 @@ function clip(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 }
 
+function formatExternalTool(toolName: string): string | null {
+  if (!toolName.startsWith("mcp__")) return null;
+  const parts = toolName.split("__");
+  if (parts.length < 3) return null;
+  const server = parts[1];
+  const tool = parts.slice(2).join("__");
+  if (server === "cue-computer-use") {
+    return `Computer Use · ${tool}`;
+  }
+  return `MCP · ${server} · ${tool}`;
+}
+
 /** Present progressive, for the live action line: "Writing src/a.ts". */
 export function activeLabel(
   block: Pick<ToolCallBlock, "toolName" | "args">,
@@ -42,8 +54,19 @@ export function activeLabel(
       return "Finding files";
     case "ls":
       return "Listing files";
-    default:
-      return `Using ${block.toolName}`;
+    case "load_skill": {
+      const skill =
+        typeof block.args.name === "string"
+          ? block.args.name
+          : typeof block.args.skill === "string"
+            ? block.args.skill
+            : "";
+      return skill ? `Loading skill ${clip(skill, 36)}` : "Loading skill";
+    }
+    default: {
+      const ext = formatExternalTool(block.toolName);
+      return ext ? `Running ${ext}` : `Using ${block.toolName}`;
+    }
   }
 }
 
@@ -71,8 +94,19 @@ export function intentLabel(
       return `Find files ${String(block.args.pattern ?? "")}`.trim();
     case "ls":
       return "List files";
-    default:
-      return `Use ${block.toolName}`;
+    case "load_skill": {
+      const skill =
+        typeof block.args.name === "string"
+          ? block.args.name
+          : typeof block.args.skill === "string"
+            ? block.args.skill
+            : "";
+      return skill ? `Load skill ${clip(skill, 40)}` : "Load skill";
+    }
+    default: {
+      const ext = formatExternalTool(block.toolName);
+      return ext ? `Run ${ext}` : `Use ${block.toolName}`;
+    }
   }
 }
 
