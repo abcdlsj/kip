@@ -50,3 +50,12 @@ Kip 0.2.26 fixes CJK sizing inside Markdown inline code and aligns keyboard shor
 - **Inline code CJK sizing:** Markdown inline code now uses a `size-adjust` monospace alias at `1em` so Chinese and other CJK characters render at full body size instead of shrinking alongside monospace Latin text.
 - **Shortcut badge alignment:** keyboard shortcut `<kbd>` badges now use the system sans-serif stack so modifier symbols (`⌘`, `⌥`, `⇧`, `⌃`, `↵`) align cleanly with key labels.
 - **Self-updater diagnostics:** retained `apply.log` when relaunching after an update fails.
+
+## [0.3.0] - 2026-12-15
+
+Kip 0.3.0 adds full Model Context Protocol (MCP) support, reusable Skills, and a one-click `cue` Computer Use preset for native desktop automation with explicit per-action safety approval.
+
+### Added
+- **MCP client & management UI:** connect external MCP servers over `stdio`, Streamable HTTP (`2025-03-26`), or Legacy SSE (`2024-11-05`) with `~/.kip/mcp.json` persistence (Claude/Cursor compatible), tool inspection, connection testing, and per-server isolation.
+- **Skills discovery & on-demand loading:** automatically scan `~/.kip/skills`, project `.kip/skills`, `skills/`, and `SKILL.md` with YAML frontmatter; enable/disable skills in Settings and load full instructions on demand via `load_skill`.
+- **`cue` Computer Use preset:** one-click integration with open-source `cue-mcp`, automatic binary detection, non-prompting macOS Accessibility / Screen Recording TCC status checks, and mandatory high-risk approval on every desktop action.
