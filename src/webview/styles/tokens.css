@@ -161,6 +161,22 @@
     U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
+@font-face {
+  font-family: "Kip Inline Mono";
+  font-style: normal;
+  font-weight: 400;
+  size-adjust: 87%;
+  src: local("JetBrains Mono"), local("SF Mono"), local("Menlo"), local("Cascadia Mono"), local("Consolas");
+}
+
+@font-face {
+  font-family: "Kip Inline Mono";
+  font-style: normal;
+  font-weight: 600;
+  size-adjust: 87%;
+  src: local("JetBrains Mono SemiBold"), local("JetBrains Mono Bold"), local("SF Mono Semibold"), local("Menlo Bold"), local("Cascadia Mono SemiBold"), local("Consolas Bold");
+}
+
 :root {
   --font-sans:
     "Space Grotesk", "Avenir Next", "Avenir", "Kip CJK", "Plus Jakarta Sans", "PingFang SC",
@@ -172,6 +188,9 @@
   --font-kbd:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", "SF Mono", "Menlo", "Consolas", monospace;
+  --font-inline-code:
+    "Kip Inline Mono", "Kip CJK", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", monospace;
   --spring: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
@@ -188,4 +207,6 @@
     "Microsoft YaHei", sans-serif;
   --font-prose: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   --font-mono: "Cascadia Mono", "Cascadia Code", "Consolas", monospace;
+  --font-inline-code:
+    "Kip Inline Mono", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", monospace;
 }
