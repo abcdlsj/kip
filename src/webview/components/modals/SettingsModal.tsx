@@ -133,7 +133,7 @@ export function SettingsModal() {
                   disabled={update?.state === "checking"}
                   onClick={() => void handleCheckUpdates()}
                   title={update?.error ?? "Check for updates"}
-                  className="btn-ghost h-7 w-full justify-start rounded-[7px] px-1.5 text-[11.5px]"
+                  className="btn-ghost h-7 w-full justify-start whitespace-nowrap rounded-[7px] px-1.5 text-[11.5px]"
                 >
                   <RotateCw
                     size={11}

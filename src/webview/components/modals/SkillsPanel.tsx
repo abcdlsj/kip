@@ -56,8 +56,8 @@ export function SkillsPanel() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
+      <div className="flex items-start justify-between gap-3 pr-7">
+        <div className="min-w-0">
           <h2 className="text-[15px] font-semibold">Skills</h2>
           <p className="mt-1 text-[12.5px] text-[var(--text-secondary)]">
             Reusable instructions discovered from{" "}
@@ -75,7 +75,7 @@ export function SkillsPanel() {
             setRefreshing(true);
             void load();
           }}
-          className="btn-ghost h-7 shrink-0 rounded-[7px] px-2 text-[11.5px]"
+          className="btn-ghost h-7 shrink-0 whitespace-nowrap rounded-[7px] px-2 text-[11.5px]"
         >
           <RotateCw size={11} className={refreshing ? "animate-spin" : ""} />
           Refresh

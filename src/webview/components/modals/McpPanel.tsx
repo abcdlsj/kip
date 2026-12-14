@@ -571,20 +571,20 @@ export function McpPanel() {
 
       {/* MCP Servers List */}
       <section className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div>
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
             <h3 className="text-[13px] font-semibold">MCP Servers</h3>
             <p className="text-[11.5px] text-[var(--text-muted)]">
               Stored in <span className="font-mono">~/.kip/mcp.json</span>{" "}
               (Claude/Cursor compatible).
             </p>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               disabled={refreshingAll}
               onClick={() => void handleRefreshAll()}
-              className="btn-ghost h-7 rounded-[7px] px-2 text-[11.5px]"
+              className="btn-ghost h-7 shrink-0 whitespace-nowrap rounded-[7px] px-2 text-[11.5px]"
             >
               <RotateCw
                 size={11}
@@ -595,7 +595,7 @@ export function McpPanel() {
             <button
               type="button"
               onClick={() => setEditing(emptyDraft())}
-              className="btn-secondary h-7 rounded-[7px] px-2.5 text-[11.5px]"
+              className="btn-secondary h-7 shrink-0 whitespace-nowrap rounded-[7px] px-2.5 text-[11.5px]"
             >
               <Plus size={12} />
               Add server
