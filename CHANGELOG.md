@@ -41,3 +41,12 @@ Kip 0.2.25 refines typography and surface polish with offline Space Grotesk, tab
 ### Changed
 - **Visual polish** — adopted offline Space Grotesk typography, tabular numerals for counters and timings, subtle top rim highlights, and quintic press motion.
 - **Crisp SVG icons** — replaced Unicode symbols in the update pill with Lucide SVG icons.
+
+## [0.2.26] - 2026-12-14
+
+Kip 0.2.26 fixes CJK sizing inside Markdown inline code and aligns keyboard shortcut badges cleanly with system modifier symbols, while preserving updater relaunch logs on failure.
+
+### Fixed
+- **Inline code CJK sizing:** Markdown inline code now uses a `size-adjust` monospace alias at `1em` so Chinese and other CJK characters render at full body size instead of shrinking alongside monospace Latin text.
+- **Shortcut badge alignment:** keyboard shortcut `<kbd>` badges now use the system sans-serif stack so modifier symbols (`⌘`, `⌥`, `⇧`, `⌃`, `↵`) align cleanly with key labels.
+- **Self-updater diagnostics:** retained `apply.log` when relaunching after an update fails.
