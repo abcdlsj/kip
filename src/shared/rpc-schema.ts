@@ -11,6 +11,7 @@ import type {
   CliTuiLayout,
   ContextUsage,
   CreateThreadInput,
+  CuePermission,
   CuePresetStatus,
   FileSuggestion,
   McpServerConfig,
@@ -265,6 +266,10 @@ export interface KipRPCSchema {
 
       /** One-click `cue` Computer Use preset & macOS permission boundary check. */
       getCueStatus: { params: void; response: CuePresetStatus };
+      requestCuePermission: {
+        params: { permission: CuePermission };
+        response: void;
+      };
       setCueEnabled: {
         params: { enabled: boolean; binaryPath?: string; args?: string[] };
         response: CuePresetStatus;

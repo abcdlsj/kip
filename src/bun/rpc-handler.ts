@@ -69,7 +69,11 @@ import {
   setSkillEnabledState,
   toSkillSummary,
 } from "./skills/loader";
-import { getCuePresetStatus, setCuePresetEnabled } from "./computer-use/cue";
+import {
+  getCuePresetStatus,
+  requestCuePermission,
+  setCuePresetEnabled,
+} from "./computer-use/cue";
 
 export interface RpcDeps {
   database: KipDatabase;
@@ -480,6 +484,8 @@ export function createKipRpc(deps: RpcDeps) {
         },
 
         getCueStatus: () => getCuePresetStatus(deps.mcpManager),
+        requestCuePermission: ({ permission }) =>
+          requestCuePermission(permission, Utils.openExternal),
         setCueEnabled: (input) => setCuePresetEnabled(deps.mcpManager, input),
       },
       messages: {},

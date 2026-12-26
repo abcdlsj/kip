@@ -89,6 +89,30 @@ function nsNumber(value: number): Id {
   );
 }
 
+/** Keep the autoreleased NSDictionary alive for one synchronous native call. */
+export function withBooleanOption<T>(
+  key: string,
+  value: boolean,
+  use: (options: bigint) => T,
+): T {
+  if (!runtime) throw new Error("Objective-C is unavailable");
+  ensureAppKitLoaded();
+  const pool = runtime.objc_autoreleasePoolPush();
+  try {
+    const number = msgSend({ args: [U, U, FFIType.bool], returns: U });
+    const flag = toId(number(cls("NSNumber"), sel("numberWithBool:"), value));
+    const options = send(
+      cls("NSDictionary"),
+      "dictionaryWithObject:forKey:",
+      flag,
+      nsString(key),
+    );
+    return use(options);
+  } finally {
+    runtime.objc_autoreleasePoolPop(pool);
+  }
+}
+
 /** True when the pointer is an NSWindow (or subclass) instance. */
 export function isNSWindow(window: unknown): boolean {
   if (!runtime || !window) return false;

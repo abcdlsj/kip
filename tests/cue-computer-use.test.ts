@@ -15,6 +15,7 @@ import {
   cueInstallHint,
   detectCueBinary,
   getCuePresetStatus,
+  requestCuePermission,
   setCuePresetEnabled,
 } from "../src/bun/computer-use/cue";
 import { McpManager } from "../src/bun/mcp/manager";
@@ -35,6 +36,76 @@ afterEach(() => {
 });
 
 describe("cue Computer Use preset & permission boundary", () => {
+  test.each([
+    ["accessibility", "Accessibility"],
+    ["screenRecording", "ScreenCapture"],
+  ] as const)("requests only %s and opens its privacy pane", (key, pane) => {
+    const calls: string[] = [];
+    requestCuePermission(
+      key,
+      (url) => {
+        calls.push(url);
+        return true;
+      },
+      "darwin",
+      (permission) => {
+        calls.push(permission);
+        return false;
+      },
+    );
+    expect(calls).toEqual([
+      key,
+      `x-apple.systempreferences:com.apple.preference.security?Privacy_${pane}`,
+    ]);
+  });
+
+  test("does not navigate after direct approval or invoke macOS for invalid requests", () => {
+    let prompts = 0;
+    let opened = 0;
+    const approve = () => {
+      prompts++;
+      return true;
+    };
+    const open = () => {
+      opened++;
+      return true;
+    };
+    requestCuePermission("screenRecording", open, "darwin", approve);
+    expect(() =>
+      requestCuePermission("accessibility", open, "linux", approve),
+    ).toThrow();
+    expect(() =>
+      requestCuePermission("other" as never, open, "darwin", approve),
+    ).toThrow();
+    expect(prompts).toBe(1);
+    expect(opened).toBe(0);
+  });
+
+  test("falls back to Settings if the native request is unavailable", () => {
+    const unavailable = () => {
+      throw new Error("missing symbol");
+    };
+    let opened = "";
+    requestCuePermission(
+      "accessibility",
+      (url) => {
+        opened = url;
+        return true;
+      },
+      "darwin",
+      unavailable,
+    );
+    expect(opened).toEndWith("?Privacy_Accessibility");
+    expect(() =>
+      requestCuePermission(
+        "screenRecording",
+        () => false,
+        "darwin",
+        unavailable,
+      ),
+    ).toThrow("Screen & System Audio Recording");
+  });
+
   test("reports macOS Accessibility and Screen Recording guidance when denied", () => {
     const denied = checkComputerUsePermissions({
       platform: "darwin",

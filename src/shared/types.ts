@@ -543,6 +543,8 @@ export interface SkillSummary {
   allowedTools?: string[];
 }
 
+export type CuePermission = "accessibility" | "screenRecording";
+
 export type MacPermissionState =
   | "granted"
   | "denied"

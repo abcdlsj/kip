@@ -12,12 +12,14 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type {
   ComputerUsePermissions,
+  CuePermission,
   CuePresetStatus,
   MacPermissionState,
   McpServerConfig,
 } from "../../shared/types";
 import type { McpManager } from "../mcp/manager";
 import { getDataDir } from "../storage/db";
+import { withBooleanOption } from "../system/objc";
 
 export const CUE_SERVER_ID = "cue-computer-use";
 export const CUE_REPO_URL =
@@ -79,6 +81,64 @@ export interface PermissionProbeOverrides {
   platform?: string;
   accessibility?: () => MacPermissionState;
   screenRecording?: () => MacPermissionState;
+}
+
+// Only a user click may call these APIs. A privacy pane alone may not list Kip
+// until the process has actually asked macOS for the corresponding access.
+function promptForAccess(permission: CuePermission): boolean {
+  if (permission === "accessibility") {
+    const lib = dlopen(APP_SERVICES, {
+      AXIsProcessTrustedWithOptions: {
+        args: [FFIType.u64],
+        returns: FFIType.bool,
+      },
+    });
+    try {
+      return withBooleanOption("AXTrustedCheckOptionPrompt", true, (options) =>
+        lib.symbols.AXIsProcessTrustedWithOptions(options),
+      );
+    } finally {
+      lib.close();
+    }
+  }
+  const lib = dlopen(CORE_GRAPHICS, {
+    CGRequestScreenCaptureAccess: { args: [], returns: FFIType.bool },
+  });
+  try {
+    return lib.symbols.CGRequestScreenCaptureAccess();
+  } finally {
+    lib.close();
+  }
+}
+
+export function requestCuePermission(
+  permission: CuePermission,
+  openExternal: (url: string) => boolean,
+  platform: NodeJS.Platform = process.platform,
+  prompt = promptForAccess,
+): void {
+  if (platform !== "darwin")
+    throw new Error("macOS permissions are unavailable.");
+  if (permission !== "accessibility" && permission !== "screenRecording") {
+    throw new Error("Unsupported cue permission.");
+  }
+  try {
+    if (prompt(permission)) return;
+  } catch {
+    // A missing native symbol must not prevent manual access to the pane.
+  }
+  const pane =
+    permission === "accessibility" ? "Accessibility" : "ScreenCapture";
+  const url = `x-apple.systempreferences:com.apple.preference.security?Privacy_${pane}`;
+  if (!openExternal(url)) {
+    const label =
+      permission === "accessibility"
+        ? "Accessibility"
+        : "Screen & System Audio Recording";
+    throw new Error(
+      `Open System Settings → Privacy & Security → ${label} and turn on Kip.`,
+    );
+  }
 }
 
 /**

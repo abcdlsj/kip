@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowUpRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -17,8 +18,8 @@ import {
   Wrench,
 } from "lucide-react";
 import type {
+  CuePermission,
   CuePresetStatus,
-  MacPermissionState,
   McpServerConfig,
   McpServerStatus,
   McpTransportKind,
@@ -99,21 +100,10 @@ function slugifyId(name: string): string {
   return slug || `mcp-${Date.now().toString(36)}`;
 }
 
-function permissionBadge(state: MacPermissionState): {
-  label: string;
-  tone: string;
-} {
-  switch (state) {
-    case "granted":
-      return { label: "Granted", tone: "text-[var(--status-ok)]" };
-    case "denied":
-      return { label: "Not granted", tone: "text-[var(--status-err)]" };
-    case "not_applicable":
-      return { label: "N/A", tone: "text-[var(--text-muted)]" };
-    default:
-      return { label: "Unknown", tone: "text-[var(--text-muted)]" };
-  }
-}
+const CUE_PERMISSIONS = [
+  { key: "accessibility", label: "Accessibility" },
+  { key: "screenRecording", label: "Screen Recording" },
+] as const;
 
 function stateDot(state: McpServerStatus["state"]): string {
   switch (state) {
@@ -136,6 +126,17 @@ export function McpPanel() {
   const [cueBinaryInput, setCueBinaryInput] = useState("");
   const [showCueAdvanced, setShowCueAdvanced] = useState(false);
   const [copiedCueHint, setCopiedCueHint] = useState(false);
+  const [opening, setOpening] = useState<CuePermission | null>(null);
+  const [permissionError, setPermissionError] = useState<string | null>(null);
+  const permissionRead = useRef(0);
+
+  // A server refresh can finish after a newer permission check on window focus.
+  const applyCueStatus = useCallback((next: CuePresetStatus, read: number) => {
+    const stale = read !== permissionRead.current;
+    setCue((prev) =>
+      stale && prev ? { ...next, permissions: prev.permissions } : next,
+    );
+  }, []);
 
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
@@ -151,12 +152,13 @@ export function McpPanel() {
   } | null>(null);
 
   const load = useCallback(async () => {
+    const read = ++permissionRead.current;
     try {
       const [cueStatus, list] = await Promise.all([
         request("getCueStatus", undefined),
         request("listMcpServers", undefined),
       ]);
-      setCue(cueStatus);
+      applyCueStatus(cueStatus, read);
       setCueBinaryInput(cueStatus.binaryPath ?? "");
       setServers(list);
     } catch (err) {
@@ -167,13 +169,66 @@ export function McpPanel() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [applyCueStatus]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  const refreshPermissions = useCallback(async () => {
+    const read = ++permissionRead.current;
+    try {
+      const { permissions } = await request("getCueStatus", undefined);
+      if (read !== permissionRead.current) return;
+      // Preserve in-progress path edits and unrelated server configuration.
+      setCue((prev) => (prev ? { ...prev, permissions } : prev));
+      setPermissionError(null);
+    } catch {
+      if (read === permissionRead.current) {
+        setPermissionError(
+          "Could not check permissions. Reopen this panel to retry.",
+        );
+      }
+    }
+  }, []);
+
+  const platform = cue?.permissions.platform;
+  useEffect(() => {
+    if (platform !== "darwin") return;
+    const onReturn = () => {
+      if (!document.hidden) void refreshPermissions();
+    };
+    window.addEventListener("focus", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      permissionRead.current++;
+      window.removeEventListener("focus", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [platform, refreshPermissions]);
+
+  const grantPermission = async (permission: CuePermission) => {
+    if (opening) return;
+    permissionRead.current++;
+    setOpening(permission);
+    setPermissionError(null);
+    try {
+      await request("requestCuePermission", { permission });
+      // The system prompt may finish without switching to System Settings.
+      await refreshPermissions();
+    } catch (error) {
+      setPermissionError(
+        error instanceof Error
+          ? error.message
+          : "Could not open System Settings.",
+      );
+    } finally {
+      setOpening(null);
+    }
+  };
+
   const handleToggleCue = async (nextEnabled: boolean, overridePath?: string) => {
+    const read = ++permissionRead.current;
     setCueBusy(true);
     setFeedback(null);
     try {
@@ -181,7 +236,7 @@ export function McpPanel() {
         enabled: nextEnabled,
         binaryPath: overridePath?.trim() || undefined,
       });
-      setCue(next);
+      applyCueStatus(next, read);
       setCueBinaryInput(next.binaryPath ?? "");
       const list = await request("listMcpServers", undefined);
       setServers(list);
@@ -210,6 +265,7 @@ export function McpPanel() {
   };
 
   const handleRefreshAll = async () => {
+    const read = ++permissionRead.current;
     setRefreshingAll(true);
     setFeedback(null);
     try {
@@ -217,7 +273,7 @@ export function McpPanel() {
         request("getCueStatus", undefined),
         request("refreshMcpTools", {}),
       ]);
-      setCue(cueStatus);
+      applyCueStatus(cueStatus, read);
       setServers(list);
     } catch (err) {
       setFeedback({
@@ -262,8 +318,9 @@ export function McpPanel() {
       });
       setServers((cur) => cur.map((s) => (s.id === server.id ? next : s)));
       if (server.config.preset === "cue") {
+        const read = ++permissionRead.current;
         const cueStatus = await request("getCueStatus", undefined);
-        setCue(cueStatus);
+        applyCueStatus(cueStatus, read);
       }
     } catch (err) {
       setFeedback({
@@ -281,8 +338,9 @@ export function McpPanel() {
       await request("deleteMcpServer", { id });
       setServers((cur) => cur.filter((s) => s.id !== id));
       if (cue?.serverId === id) {
+        const read = ++permissionRead.current;
         const cueStatus = await request("getCueStatus", undefined);
-        setCue(cueStatus);
+        applyCueStatus(cueStatus, read);
       }
     } catch (err) {
       setFeedback({
@@ -502,37 +560,59 @@ export function McpPanel() {
 
             {/* macOS permissions */}
             {cue.permissions.platform === "darwin" && (
-              <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11.5px]">
-                <span className="text-[var(--text-secondary)]">macOS TCC:</span>
-                <span className="inline-flex items-center gap-1 rounded-[6px] border hairline bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px]">
-                  Accessibility:{" "}
-                  <span
-                    className={
-                      permissionBadge(cue.permissions.accessibility).tone
+              <div className="space-y-1.5 pt-0.5 text-[11.5px]">
+                <div
+                  className="flex flex-wrap items-center gap-2"
+                  aria-live="polite"
+                >
+                  {CUE_PERMISSIONS.map(({ key, label }) => {
+                    const state = cue.permissions[key];
+                    if (state === "not_applicable") return null;
+                    if (state === "granted") {
+                      return (
+                        <span
+                          key={key}
+                          className="inline-flex h-7 items-center gap-1.5 px-1 text-[var(--text-secondary)]"
+                        >
+                          <Check
+                            size={13}
+                            className="text-[var(--status-ok)]"
+                            aria-hidden="true"
+                          />
+                          {label}
+                          <span className="sr-only"> granted</span>
+                        </span>
+                      );
                     }
-                  >
-                    {permissionBadge(cue.permissions.accessibility).label}
-                  </span>
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-[6px] border hairline bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px]">
-                  Screen Recording:{" "}
-                  <span
-                    className={
-                      permissionBadge(cue.permissions.screenRecording).tone
-                    }
-                  >
-                    {permissionBadge(cue.permissions.screenRecording).label}
-                  </span>
-                </span>
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        className="btn-secondary h-7 rounded-[7px] px-2.5"
+                        disabled={opening !== null}
+                        onClick={() => void grantPermission(key)}
+                        title={`Open ${label} in System Settings and turn on Kip`}
+                      >
+                        {state === "unknown" ? "Check" : "Grant"} {label}
+                        {opening === key ? (
+                          <Loader2
+                            size={12}
+                            className="animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ArrowUpRight size={12} aria-hidden="true" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                {permissionError && (
+                  <p role="alert" className="text-[var(--status-err)]">
+                    {permissionError}
+                  </p>
+                )}
               </div>
-            )}
-
-            {cue.permissions.guidance.length > 0 && (
-              <ul className="space-y-1 pl-4 text-[11px] leading-relaxed text-[var(--text-muted)] list-disc">
-                {cue.permissions.guidance.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ul>
             )}
 
             {cueServer && (
