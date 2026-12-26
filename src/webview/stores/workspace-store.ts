@@ -59,6 +59,34 @@ interface WorkspaceState {
   ) => Promise<void>;
 }
 
+// Stream events (turn_start / turn_complete) flip a thread's running dot
+// locally. A listThreads reply that left before that flip still carries the
+// old flag, so threads flipped since the request started keep their local
+// value. The same idea guards against switching workspace mid-request.
+// The backend also clears its own running flag only on agent_settled, which
+// comes after turn_error; a list taken in that gap would relight the dot, so a
+// flip also wins for a short grace window. After that the list self-heals it.
+const RUNNING_GRACE_MS = 5000;
+let runningSeq = 0;
+const runningFlippedAt = new Map<string, { seq: number; at: number }>();
+let workspaceSelectSeq = 0;
+
+function keepLocalRunning<T extends { id: string; isRunning?: boolean }>(
+  fresh: T[],
+  shown: T[],
+  seqAtStart: number,
+): T[] {
+  const byId = new Map(shown.map((t) => [t.id, t]));
+  return fresh.map((t) => {
+    const flipped = runningFlippedAt.get(t.id);
+    const local = byId.get(t.id);
+    const recent =
+      flipped !== undefined &&
+      (flipped.seq > seqAtStart || Date.now() - flipped.at < RUNNING_GRACE_MS);
+    return recent && local ? { ...t, isRunning: local.isRunning } : t;
+  });
+}
+
 export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   workspaces: [],
   activeWorkspaceId: null,
@@ -126,8 +154,13 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   selectWorkspace: async (workspaceId) => {
+    const selectSeq = ++workspaceSelectSeq;
+    const seqAtStart = runningSeq;
     set({ activeWorkspaceId: workspaceId, threads: [], activeThreadId: null });
-    const threads = await request("listThreads", { workspaceId });
+    const fetched = await request("listThreads", { workspaceId });
+    // A quicker second switch wins; never show A's threads under B.
+    if (selectSeq !== workspaceSelectSeq) return;
+    const threads = keepLocalRunning(fetched, get().threads, seqAtStart);
     const initial = threads.find((thread) => !thread.isEmpty) ?? null;
     set({ threads, activeThreadId: initial?.id ?? null });
   },
@@ -160,13 +193,19 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   refreshThreads: async () => {
     const workspaceId = get().activeWorkspaceId;
     if (!workspaceId) return;
-    const threads = await request("listThreads", { workspaceId });
-    set({ threads });
+    const seqAtStart = runningSeq;
+    const fetched = await request("listThreads", { workspaceId });
+    if (get().activeWorkspaceId !== workspaceId) return;
+    set({ threads: keepLocalRunning(fetched, get().threads, seqAtStart) });
   },
 
   syncSilently: async () => {
+    const selectSeqAtStart = workspaceSelectSeq;
+    const seqAtStart = runningSeq;
     try {
       const workspaces = await request("listWorkspaces", undefined);
+      // The user switched workspace meanwhile; their pick wins over this sync.
+      if (workspaceSelectSeq !== selectSeqAtStart) return;
       const currentWsId = get().activeWorkspaceId;
       const nextWsId = workspaces.some((w) => w.id === currentWsId)
         ? currentWsId
@@ -180,7 +219,9 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
         });
         return;
       }
-      const threads = await request("listThreads", { workspaceId: nextWsId });
+      const fetched = await request("listThreads", { workspaceId: nextWsId });
+      if (workspaceSelectSeq !== selectSeqAtStart || get().activeWorkspaceId !== currentWsId) return;
+      const threads = keepLocalRunning(fetched, get().threads, seqAtStart);
       const activeId = get().activeThreadId;
       const activeStillExists = activeId
         ? threads.some((t) => t.id === activeId)
@@ -266,6 +307,7 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   },
 
   setThreadRunning: (threadId, running) => {
+    runningFlippedAt.set(threadId, { seq: ++runningSeq, at: Date.now() });
     set((state) => ({
       threads: state.threads.map((thread) =>
         thread.id === threadId ? { ...thread, isRunning: running } : thread,
