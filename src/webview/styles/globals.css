@@ -367,6 +367,13 @@ h1, h2, h3 {
   font-feature-settings: normal;
   color: var(--text-primary);
   overflow-wrap: break-word;
+  /* CJK/Latin auto spacing and no line-start 。， (WebKit 18.4+). */
+  text-autospace: normal;
+  line-break: strict;
+}
+
+.markdown-body :is(h1, h2, h3, h4) {
+  text-wrap: balance;
 }
 
 .markdown-body > * + * {
