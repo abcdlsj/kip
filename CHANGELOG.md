@@ -51,6 +51,17 @@ Kip 0.2.26 fixes CJK sizing inside Markdown inline code and aligns keyboard shor
 - **Shortcut badge alignment:** keyboard shortcut `<kbd>` badges now use the system sans-serif stack so modifier symbols (`⌘`, `⌥`, `⇧`, `⌃`, `↵`) align cleanly with key labels.
 - **Self-updater diagnostics:** retained `apply.log` when relaunching after an update fails.
 
+## [0.3.1] - 2026-12-26
+
+Kip 0.3.1 stops the sidebar running dot from relighting after a turn ends, keeps the workspace you picked when background sync or rapid switching is involved, and refines chat typography.
+
+### Fixed
+- **Running dot:** the sidebar conversation dot no longer turns off then gets lit again by a background refresh for up to 15 seconds after a turn ends, including turns that end with an error.
+- **Workspace switching:** rapidly switching workspaces no longer shows the previous workspace's conversation list, and background sync no longer switches you back to the workspace you left.
+
+### Improved
+- **Chat typography and layout:** automatic spacing between Chinese and Latin text, strict line breaks and balanced headings in chat markdown; the reading column stays at its original width.
+
 ## [0.3.0] - 2026-12-15
 
 Kip 0.3.0 adds full Model Context Protocol (MCP) support, reusable Skills, and a one-click `cue` Computer Use preset for native desktop automation with explicit per-action safety approval.
