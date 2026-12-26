@@ -123,16 +123,6 @@ export function PermissionSelector() {
           >
             {current.shortLabel}
           </span>
-          {sessionOverride && (
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                effectivePolicy === "yolo"
-                  ? "bg-[var(--status-err)]"
-                  : "bg-[var(--text-secondary)]"
-              }`}
-              aria-hidden="true"
-            />
-          )}
           <ChevronDown
             size={11}
             strokeWidth={1.5}

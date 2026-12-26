@@ -482,14 +482,18 @@ export function McpPanel() {
 
             {!cue.binaryFound && (
               <div className="flex items-center justify-between gap-2 rounded-[8px] border hairline bg-[var(--bg-elevated)] px-2.5 py-1.5">
-                <code className="truncate font-mono text-[10.5px] text-[var(--text-secondary)]">
+                <code
+                  className="truncate font-mono text-[10.5px] text-[var(--text-secondary)]"
+                  title={cue.installHint}
+                >
                   {cue.installHint}
                 </code>
                 <button
                   type="button"
                   onClick={() => void handleCopyCueInstall()}
                   className="btn-ghost h-6 shrink-0 rounded-[5px] px-1.5 text-[11px]"
-                  title="Copy build command"
+                  title="Copy install command"
+                  aria-label="Copy install command"
                 >
                   {copiedCueHint ? <Check size={11} /> : <Copy size={11} />}
                 </button>

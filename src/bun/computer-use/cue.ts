@@ -8,6 +8,7 @@
  */
 import { dlopen, FFIType } from "bun:ffi";
 import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type {
   ComputerUsePermissions,
@@ -22,8 +23,18 @@ export const CUE_SERVER_ID = "cue-computer-use";
 export const CUE_REPO_URL =
   "https://github.com/LURENYUANSHI/computer-use-everythings";
 export const CUE_DEFAULT_TIMEOUT_MS = 60_000;
-export const CUE_INSTALL_HINT =
-  "git clone https://github.com/LURENYUANSHI/computer-use-everythings && cd computer-use-everythings && cargo build -p cue-mcp --release";
+
+// Cargo builds in release mode and installs into <root>/bin, where Kip looks
+// even when a desktop launch doesn't inherit the user's shell PATH.
+export function cueInstallHint(dataDir = getDataDir()): string {
+  const root =
+    dataDir === join(homedir(), ".kip")
+      ? '"$HOME/.kip"'
+      : process.platform === "win32"
+        ? `'${dataDir.replaceAll("'", "''")}'`
+        : `'${dataDir.replaceAll("'", "'\\''")}'`;
+  return `cargo install --root ${root} --git ${CUE_REPO_URL} cue-mcp`;
+}
 
 const APP_SERVICES =
   "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices";
@@ -184,7 +195,7 @@ export function getCuePresetStatus(
     binaryFound,
     repoUrl: CUE_REPO_URL,
     permissions: checkComputerUsePermissions(options.permissionOverrides),
-    installHint: CUE_INSTALL_HINT,
+    installHint: cueInstallHint(options.dataDir),
   };
 }
 

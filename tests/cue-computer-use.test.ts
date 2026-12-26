@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ToolInterceptor } from "../src/bun/agent/tool-interceptor";
 import { classifyExternalTool } from "../src/bun/agent/tool-policy";
@@ -9,8 +9,10 @@ import {
   type AnyToolDefinition,
 } from "../src/bun/agent/tool-registry";
 import {
+  CUE_REPO_URL,
   CUE_SERVER_ID,
   checkComputerUsePermissions,
+  cueInstallHint,
   detectCueBinary,
   getCuePresetStatus,
   setCuePresetEnabled,
@@ -57,6 +59,16 @@ describe("cue Computer Use preset & permission boundary", () => {
     expect(linux.screenRecording).toBe("not_applicable");
   });
 
+  test("the copied command installs cue-mcp in Kip's binary directory", () => {
+    expect(cueInstallHint(join(homedir(), ".kip"))).toBe(
+      `cargo install --root "$HOME/.kip" --git ${CUE_REPO_URL} cue-mcp`,
+    );
+    const dir = join(makeTempDir(), "Kip data");
+    expect(cueInstallHint(dir)).toBe(
+      `cargo install --root '${dir}' --git ${CUE_REPO_URL} cue-mcp`,
+    );
+  });
+
   test("detects cue-mcp binary from dataDir/bin, env, or PATH", () => {
     const dir = makeTempDir();
     const binDir = join(dir, "bin");
@@ -92,6 +104,7 @@ describe("cue Computer Use preset & permission boundary", () => {
       },
     });
     expect(initial.configured).toBe(false);
+    expect(initial.installHint).toBe(cueInstallHint(dir));
     expect(initial.enabled).toBe(false);
     expect(initial.permissions.screenRecording).toBe("denied");
 
