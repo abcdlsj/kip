@@ -165,7 +165,7 @@ export function ThreadCanvas({
         onScroll={onScroll}
         className="thin-scroll h-full overflow-y-auto px-7 pt-[64px] pb-[184px]"
       >
-        <div className="mx-auto w-full max-w-[640px]">
+        <div className="mx-auto w-full max-w-[740px]">
           {isEmpty ? (
             <div className="flex min-h-[46vh] flex-col justify-center pt-10">
               {needsProvider ? (
