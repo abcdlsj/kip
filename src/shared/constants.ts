@@ -4,7 +4,7 @@ export const APP_NAME = "Kip";
 export const DATA_DIR_NAME = ".kip";
 
 export const SIDEBAR_WIDTH = 232;
-export const COMPOSER_MAX_WIDTH = 740;
+export const COMPOSER_MAX_WIDTH = 640;
 export const STREAM_FRAME_MS = 16;
 export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 

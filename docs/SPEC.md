@@ -207,7 +207,7 @@ html, body {
 
 2. **两栏呼吸式架构（无右侧繁杂面板）：**
 * **左侧栏（宽度 `232px`，支持 `Cmd/Ctrl + B` 丝滑收起至 `0px`）：** 顶部为当前 Workspace 文件夹下拉切换器；中部为按“Today / Previous 7 Days / Older”分组的极简会话列表（无图标堆砌，仅单行标题，悬停渐显归档小圆点）；底部仅放置一个“New Thread (`Cmd+N`)”与左下角微缩齿轮图标。
-* **主画布（阅读最大宽度锁定 `740px` 居中）：** 拒绝全屏宽拉满导致的眼球疲劳。顶栏采用背景半透明 `backdrop-blur-md` 悬浮设计，右侧仅展示当前 Git 分支名与一枚 `14px` 圆环进度条（实时显示 Pi 当前 Context Window 占用百分比，点击可手动触发 Pi 的 `compact` 上下文压缩）。
+* **主画布（阅读最大宽度锁定 `640px` 居中，15px 正文约 42 个汉字一行）：** 拒绝全屏宽拉满导致的眼球疲劳。顶栏采用背景半透明 `backdrop-blur-md` 悬浮设计，右侧仅展示当前 Git 分支名与一枚 `14px` 圆环进度条（实时显示 Pi 当前 Context Window 占用百分比，点击可手动触发 Pi 的 `compact` 上下文压缩）。
 
 
 3. **去气泡化的杂志级对话流（Editorial Stream）：**
@@ -226,7 +226,7 @@ html, body {
 
 
 5. **悬浮创作者输入框（Floating Composer）：**
-* 距离窗口底部悬浮 `20px`，居中最大宽度 `740px`，圆角 `18px`，背景 `--bg-elevated`，配 `--shadow-composer` 与 `1px` `--border-hairline`。
+* 距离窗口底部悬浮 `20px`，居中最大宽度 `640px`，圆角 `18px`，背景 `--bg-elevated`，配 `--shadow-composer` 与 `1px` `--border-hairline`。
 * 上半部分为自适应高度 `textarea`（最小 2 行，最高 `220px`，`Enter` 发送，`Shift+Enter` 换行，输入 `@` 弹出当前工作区文件模糊搜索列表）。
 * 下半部分底栏（高度 `32px`）：左侧为极简药丸形的模型切换器（如 `Claude Sonnet 4 · Medium`）与附件按钮；右侧在空闲时为深墨色圆形上箭头发送钮 (`28x28px`)，在 Agent 运行中平滑变形为带呼吸边框的方形停止钮（支持按 `Esc` 立即中断流式生成）。
 
@@ -582,11 +582,11 @@ CREATE TABLE IF NOT EXISTS custom_providers (
 | **窗口顶栏 `TopBar**` | 高度 `44px`，左右内边距 `16px` | 背景 `color-mix(in srgb, var(--bg-canvas) 82%, transparent)` + `backdrop-filter: blur(14px)`；底部**不画分割线**，仅在页面发生向下滚动 (`scrollTop > 8`) 时渐显 `1px` `--border-hairline` |
 | **侧边栏 `Sidebar**` | 展开宽度 `232px`，收起宽度 `0px`，内边距 `12px 10px` | 与主画布之间用 `1px solid var(--border-hairline)` 分隔；会话项高度 `32px`，圆角 `8px`，字号 `13px`，单行 `truncate`；选中态背景为 `--bg-subtle` 且文字变为 `--text-primary` (`font-weight: 500`)，**严禁在左侧画彩色竖条** |
 | **用户消息块** | 最大宽度 `82%`，圆角 `16px`，内边距 `10px 16px`，上下外边距 `20px` | 背景 `--bg-subtle`，无边框，文字 `15px`；若附带 `@file` 引用，在正文上方渲染高度 `22px` 的极细圆角小标签展示文件名 |
-| **Agent 正文流** | 容器最大宽度 `740px` 居中，水平留白 `28px` | 无背景、无头像；一级标题 `19px`，二级标题 `16.5px`，列表项缩进 `18px`，行内代码 `bg-[var(--bg-code)] px-1.5 py-0.5 rounded-[5px] text-[13px]` |
+| **Agent 正文流** | 容器最大宽度 `640px` 居中，水平留白 `28px` | 无背景、无头像；一级标题 `19px`，二级标题 `16.5px`，列表项缩进 `18px`，行内代码 `bg-[var(--bg-code)] px-1.5 py-0.5 rounded-[5px] text-[13px]` |
 | **思考折叠条 `ThinkingTrace**` | 行高 `26px`，外边距 `6px 0` | 折叠态仅显示 `✦ Thought for 1.8s`（生成中显示柔和 CSS 线性渐变扫光动画 `Thinking...`）；展开后左侧带一条 `1.5px` 宽的 `--border-hairline` 竖向引导线，内嵌 `13.5px` `--text-secondary` 文字 |
 | **工具胶囊 `ToolStepPill**` | 高度 `28px`，圆角 `9999px`（全胶囊），内边距 `0 11px` | 边框 `1px solid var(--border-hairline)`，背景透明，悬停变为 `--bg-subtle`；左侧 `13px` 单色细图标，中部等宽路径/命令摘要，右侧耗时 `320ms`（`tabular-nums`）与状态微标 |
 | **内联审批卡 `ApprovalBanner**` | 圆角 `12px`，内边距 `14px 16px` | 嵌入在当前工具步骤正下方，边框 `1px solid var(--border-focus)`，背景 `--bg-elevated`；顶部说明待执行操作，中部可选预览 Diff/命令，右下角两个极简按钮：`Deny`（纯文字次级钮）与 `Allow ⌘↵`（`--accent-ink` 实心墨色胶囊钮，高 `28px`） |
-| **悬浮输入框 `Composer**` | 底部留白 `20px`，宽度 `min(740px, calc(100% - 48px))`，圆角 `18px`，内边距 `12px 14px 10px` | 聚焦时边框从 `--border-hairline` 柔和过渡至 `--border-focus`（过渡时长 `150ms`），**严禁出现浏览器默认的蓝色外发光 `outline` 环** |
+| **悬浮输入框 `Composer**` | 底部留白 `20px`，宽度 `min(640px, calc(100% - 48px))`，圆角 `18px`，内边距 `12px 14px 10px` | 聚焦时边框从 `--border-hairline` 柔和过渡至 `--border-focus`（过渡时长 `150ms`），**严禁出现浏览器默认的蓝色外发光 `outline` 环** |
 | **指令面板 `CommandPalette**` | 宽 `560px`，距窗口顶部 `16vh`，圆角 `14px` | 遮罩层采用极轻柔暗化 `rgba(0,0,0,0.18)` + `blur(4px)`；顶部搜索框字号 `15px`，列表项高 `36px`，右侧快捷键统一用 `<kbd>` 渲染微缩字符 `⌘ K` |
 
 ## 10. 构建配置、异常兜底与最终验收红线

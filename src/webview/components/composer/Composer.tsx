@@ -365,7 +365,7 @@ export function Composer() {
 
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center px-6 pb-5">
-      <div className="pointer-events-auto relative w-[min(740px,100%)]">
+      <div className="pointer-events-auto relative w-[min(640px,100%)]">
         {slashOpen && (
           <SlashMenu
             commands={commands}
