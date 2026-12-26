@@ -148,11 +148,40 @@ describe("cue Computer Use preset & permission boundary", () => {
       binDir,
       process.platform === "win32" ? "cue-mcp.exe" : "cue-mcp",
     );
-    writeFileSync(fakeBin, "#!/bin/sh\n", "utf8");
+    writeFileSync(fakeBin, "#!/bin/sh\n", { mode: 0o755 });
 
     expect(detectCueBinary({ dataDir: dir, env: {}, which: () => null })).toBe(
       fakeBin,
     );
+    expect(
+      detectCueBinary({
+        explicitPath: "cue-mcp",
+        dataDir: dir,
+        env: {},
+        which: () => null,
+      }),
+    ).toBe(fakeBin);
+    expect(
+      detectCueBinary({
+        explicitPath: join(dir, "missing"),
+        dataDir: dir,
+        env: {},
+      }),
+    ).toBeNull();
+    expect(
+      detectCueBinary({
+        dataDir: makeTempDir(),
+        env: {},
+        which: () => fakeBin,
+      }),
+    ).toBe(fakeBin);
+    if (process.platform !== "win32") {
+      const textFile = join(dir, "not-executable");
+      writeFileSync(textFile, "not executable", { mode: 0o644 });
+      expect(
+        detectCueBinary({ explicitPath: textFile, dataDir: dir, env: {} }),
+      ).toBeNull();
+    }
     expect(
       detectCueBinary({
         dataDir: makeTempDir(),

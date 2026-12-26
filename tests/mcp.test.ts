@@ -1,8 +1,20 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ToolRegistry } from "../src/bun/agent/tool-registry";
+import { resolveCueLaunchConfig } from "../src/bun/computer-use/cue-binary";
+import {
+  buildCueServerConfig,
+  CUE_SERVER_ID,
+  getCuePresetStatus,
+} from "../src/bun/computer-use/cue";
 import { McpClient } from "../src/bun/mcp/client";
 import {
   getMcpConfigPath,
@@ -436,6 +448,53 @@ describe("MCP transports (stdio / Streamable HTTP / SSE)", () => {
 });
 
 describe("McpManager isolation and ToolRegistry integration", () => {
+  test("cue lookup leaves custom commands and unrelated MCP servers alone", () => {
+    const dir = makeTempDir();
+    const preset = buildCueServerConfig({ enabled: true });
+    const custom = { ...preset, command: "/custom/cue-wrapper" };
+    const other = { ...preset, id: "other", preset: undefined };
+    expect(resolveCueLaunchConfig(custom, dir)).toBe(custom);
+    expect(resolveCueLaunchConfig(other, dir)).toBe(other);
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "a cue preset saved before installation uses Kip's binary on Test and restart",
+    async () => {
+      const dir = makeTempDir();
+      const script = writeMockStdioServerScript(dir);
+      const config = {
+        ...buildCueServerConfig({ enabled: true, args: ["run", script] }),
+        env: { PATH: dir },
+      };
+      saveMcpConfigs([config], dir);
+      const manager = new McpManager({ dataDir: dir });
+      cleanups.push(() => manager.dispose());
+      const bin = join(dir, "bin", "cue-mcp");
+      mkdirSync(join(dir, "bin"));
+      symlinkSync(process.execPath, bin);
+
+      expect(getCuePresetStatus(manager, { dataDir: dir }).binaryPath).toBe(
+        bin,
+      );
+      const result = await manager.testServer(CUE_SERVER_ID);
+      expect(result.state).toBe("connected");
+      expect(result.serverInfo?.name).toBe("mock-stdio");
+      expect(result.tools).toHaveLength(3);
+      expect(result.lastError).toBeUndefined();
+      expect(result.config.highRisk).toBe(true);
+      expect(result.config.command).toBe("cue-mcp");
+      expect(loadMcpConfigs(dir)[0]?.command).toBe("cue-mcp");
+      await manager.dispose();
+
+      const restarted = new McpManager({ dataDir: dir });
+      cleanups.push(() => restarted.dispose());
+      expect((await restarted.refreshTools())[0]?.state).toBe("connected");
+      expect((await restarted.testServer(CUE_SERVER_ID)).state).toBe(
+        "connected",
+      );
+    },
+  );
+
   test("isolates broken servers while exposing healthy server tools through ToolRegistry", async () => {
     const dir = makeTempDir();
     const script = writeMockStdioServerScript(dir);

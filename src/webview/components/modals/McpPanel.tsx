@@ -123,18 +123,25 @@ export function McpPanel() {
   const [servers, setServers] = useState<McpServerStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [cueBusy, setCueBusy] = useState(false);
-  const [cueBinaryInput, setCueBinaryInput] = useState("");
+  const [cueBinaryInput, setCueBinaryInput] = useState<string | null>(null);
   const [showCueAdvanced, setShowCueAdvanced] = useState(false);
   const [copiedCueHint, setCopiedCueHint] = useState(false);
   const [opening, setOpening] = useState<CuePermission | null>(null);
   const [permissionError, setPermissionError] = useState<string | null>(null);
-  const permissionRead = useRef(0);
+  const cueRead = useRef(0);
 
-  // A server refresh can finish after a newer permission check on window focus.
+  // A server refresh can finish after a newer cue check on window focus.
   const applyCueStatus = useCallback((next: CuePresetStatus, read: number) => {
-    const stale = read !== permissionRead.current;
+    const stale = read !== cueRead.current;
     setCue((prev) =>
-      stale && prev ? { ...next, permissions: prev.permissions } : next,
+      stale && prev
+        ? {
+            ...next,
+            permissions: prev.permissions,
+            binaryFound: prev.binaryFound,
+            binaryPath: prev.binaryPath,
+          }
+        : next,
     );
   }, []);
 
@@ -152,14 +159,14 @@ export function McpPanel() {
   } | null>(null);
 
   const load = useCallback(async () => {
-    const read = ++permissionRead.current;
+    const read = ++cueRead.current;
     try {
       const [cueStatus, list] = await Promise.all([
         request("getCueStatus", undefined),
         request("listMcpServers", undefined),
       ]);
       applyCueStatus(cueStatus, read);
-      setCueBinaryInput(cueStatus.binaryPath ?? "");
+      setCueBinaryInput(null);
       setServers(list);
     } catch (err) {
       setFeedback({
@@ -175,18 +182,23 @@ export function McpPanel() {
     void load();
   }, [load]);
 
-  const refreshPermissions = useCallback(async () => {
-    const read = ++permissionRead.current;
+  const refreshCueDetection = useCallback(async () => {
+    const read = ++cueRead.current;
     try {
-      const { permissions } = await request("getCueStatus", undefined);
-      if (read !== permissionRead.current) return;
+      const { permissions, binaryFound, binaryPath } = await request(
+        "getCueStatus",
+        undefined,
+      );
+      if (read !== cueRead.current) return;
       // Preserve in-progress path edits and unrelated server configuration.
-      setCue((prev) => (prev ? { ...prev, permissions } : prev));
+      setCue((prev) =>
+        prev ? { ...prev, permissions, binaryFound, binaryPath } : prev,
+      );
       setPermissionError(null);
     } catch {
-      if (read === permissionRead.current) {
+      if (read === cueRead.current) {
         setPermissionError(
-          "Could not check permissions. Reopen this panel to retry.",
+          "Could not check cue status. Reopen this panel to retry.",
         );
       }
     }
@@ -196,26 +208,26 @@ export function McpPanel() {
   useEffect(() => {
     if (platform !== "darwin") return;
     const onReturn = () => {
-      if (!document.hidden) void refreshPermissions();
+      if (!document.hidden) void refreshCueDetection();
     };
     window.addEventListener("focus", onReturn);
     document.addEventListener("visibilitychange", onReturn);
     return () => {
-      permissionRead.current++;
+      cueRead.current++;
       window.removeEventListener("focus", onReturn);
       document.removeEventListener("visibilitychange", onReturn);
     };
-  }, [platform, refreshPermissions]);
+  }, [platform, refreshCueDetection]);
 
   const grantPermission = async (permission: CuePermission) => {
     if (opening) return;
-    permissionRead.current++;
+    cueRead.current++;
     setOpening(permission);
     setPermissionError(null);
     try {
       await request("requestCuePermission", { permission });
       // The system prompt may finish without switching to System Settings.
-      await refreshPermissions();
+      await refreshCueDetection();
     } catch (error) {
       setPermissionError(
         error instanceof Error
@@ -228,7 +240,7 @@ export function McpPanel() {
   };
 
   const handleToggleCue = async (nextEnabled: boolean, overridePath?: string) => {
-    const read = ++permissionRead.current;
+    const read = ++cueRead.current;
     setCueBusy(true);
     setFeedback(null);
     try {
@@ -237,7 +249,7 @@ export function McpPanel() {
         binaryPath: overridePath?.trim() || undefined,
       });
       applyCueStatus(next, read);
-      setCueBinaryInput(next.binaryPath ?? "");
+      setCueBinaryInput(null);
       const list = await request("listMcpServers", undefined);
       setServers(list);
       setFeedback({
@@ -265,7 +277,7 @@ export function McpPanel() {
   };
 
   const handleRefreshAll = async () => {
-    const read = ++permissionRead.current;
+    const read = ++cueRead.current;
     setRefreshingAll(true);
     setFeedback(null);
     try {
@@ -291,6 +303,7 @@ export function McpPanel() {
     try {
       const result = await request("testMcpServer", { id });
       setServers((cur) => cur.map((s) => (s.id === id ? result : s)));
+      if (cue?.serverId === id) void refreshCueDetection();
       setFeedback({
         text:
           result.state === "connected"
@@ -318,7 +331,7 @@ export function McpPanel() {
       });
       setServers((cur) => cur.map((s) => (s.id === server.id ? next : s)));
       if (server.config.preset === "cue") {
-        const read = ++permissionRead.current;
+        const read = ++cueRead.current;
         const cueStatus = await request("getCueStatus", undefined);
         applyCueStatus(cueStatus, read);
       }
@@ -338,7 +351,7 @@ export function McpPanel() {
       await request("deleteMcpServer", { id });
       setServers((cur) => cur.filter((s) => s.id !== id));
       if (cue?.serverId === id) {
-        const read = ++permissionRead.current;
+        const read = ++cueRead.current;
         const cueStatus = await request("getCueStatus", undefined);
         applyCueStatus(cueStatus, read);
       }
@@ -520,7 +533,7 @@ export function McpPanel() {
               <div className="flex items-center gap-2">
                 <input
                   type="text"
-                  value={cueBinaryInput}
+                  value={cueBinaryInput ?? cue.binaryPath ?? ""}
                   onChange={(e) => setCueBinaryInput(e.target.value)}
                   placeholder="/path/to/cue-mcp"
                   className="h-7 flex-1 rounded-[7px] border hairline bg-[var(--bg-elevated)] px-2.5 font-mono text-[11.5px] outline-none focus:border-[var(--border-focus)]"
@@ -529,7 +542,10 @@ export function McpPanel() {
                   type="button"
                   disabled={cueBusy}
                   onClick={() =>
-                    void handleToggleCue(cue.enabled, cueBinaryInput)
+                    void handleToggleCue(
+                      cue.enabled,
+                      cueBinaryInput ?? cue.binaryPath ?? undefined,
+                    )
                   }
                   className="btn-secondary h-7 rounded-[7px] px-2.5 text-[11.5px]"
                 >

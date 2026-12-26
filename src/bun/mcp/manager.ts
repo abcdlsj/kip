@@ -13,6 +13,7 @@ import {
   type AnyToolDefinition,
   type ToolProvider,
 } from "../agent/tool-registry";
+import { resolveCueLaunchConfig } from "../computer-use/cue-binary";
 import { getDataDir } from "../storage/db";
 import {
   McpClient,
@@ -246,7 +247,9 @@ export class McpManager {
     rt.lastError = undefined;
 
     const connectTask = (async () => {
-      const client = new McpClient(cfg);
+      const client = new McpClient(
+        resolveCueLaunchConfig(cfg, this.resolvedDataDir()),
+      );
       try {
         const info = await client.connect();
         const rawTools = await client.listTools();

@@ -7,7 +7,6 @@
  * `bun:ffi` so querying status never pops an unexpected OS dialog.
  */
 import { dlopen, FFIType } from "bun:ffi";
-import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -20,8 +19,9 @@ import type {
 import type { McpManager } from "../mcp/manager";
 import { getDataDir } from "../storage/db";
 import { withBooleanOption } from "../system/objc";
+import { CUE_SERVER_ID, detectCueBinary } from "./cue-binary";
 
-export const CUE_SERVER_ID = "cue-computer-use";
+export { CUE_SERVER_ID, detectCueBinary } from "./cue-binary";
 export const CUE_REPO_URL =
   "https://github.com/LURENYUANSHI/computer-use-everythings";
 export const CUE_DEFAULT_TIMEOUT_MS = 60_000;
@@ -183,33 +183,6 @@ export function checkComputerUsePermissions(
     screenRecording,
     guidance,
   };
-}
-
-/** Resolves the `cue-mcp` binary path from explicit override, env, `~/.kip/bin`, or PATH. */
-export function detectCueBinary(options: {
-  explicitPath?: string;
-  dataDir?: string;
-  env?: Record<string, string | undefined>;
-  which?: (bin: string) => string | null;
-} = {}): string | null {
-  const candidates: string[] = [];
-  if (options.explicitPath?.trim()) {
-    candidates.push(options.explicitPath.trim());
-  }
-  const envBin = (options.env ?? process.env).KIP_CUE_MCP_BIN?.trim();
-  if (envBin) {
-    candidates.push(envBin);
-  }
-  const dataDir = options.dataDir ?? getDataDir();
-  const ext = process.platform === "win32" ? ".exe" : "";
-  candidates.push(join(dataDir, "bin", `cue-mcp${ext}`));
-
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
-  }
-
-  const whichFn = options.which ?? ((bin: string) => Bun.which(bin));
-  return whichFn("cue-mcp") ?? null;
 }
 
 export function buildCueServerConfig(options: {
