@@ -60,6 +60,7 @@ import {
 } from "./sync/exporter";
 import { connectGoogleDrive, disconnectGoogleDrive } from "./sync/gdrive-sync";
 import { getSyncConfig, triggerSync, updateSyncConfig } from "./sync/s3-sync";
+import type { AccountSyncService } from "./sync/account-sync";
 import type { UpdateManager } from "./updater";
 import { getCliStatus, installCli, uninstallCli } from "./system/cli-installer";
 import type { McpManager } from "./mcp/manager";
@@ -82,6 +83,7 @@ export interface RpcDeps {
   mcpManager: McpManager;
   updater: UpdateManager;
   pluginWindows: PluginWindows;
+  accountSync: AccountSyncService;
   windowRef: { current: BrowserWindow | null };
 }
 
@@ -268,6 +270,7 @@ export function createKipRpc(deps: RpcDeps) {
             deps.orchestrator.reevaluateApprovals();
           }
           if (patch.theme !== undefined) deps.pluginWindows.refreshAll();
+          deps.accountSync.recordMutation({ type: "preferences" });
           return settingsSnapshot(deps);
         },
         setProviderApiKey: async ({ provider, apiKey }) => {
@@ -275,11 +278,13 @@ export function createKipRpc(deps: RpcDeps) {
           const record = deps.database.getProvider(provider);
           if (record)
             await deps.registry.addOrUpdateProvider(record, apiKey.trim());
+          deps.accountSync.recordMutation({ type: "provider", id: provider });
           return { valid: apiKey.trim().length > 0 };
         },
         removeProviderApiKey: async ({ provider }) => {
           await deleteApiKey(provider);
           deps.registry.removeProvider(provider);
+          deps.accountSync.recordMutation({ type: "provider", id: provider });
         },
         listProviders: async () =>
           withKeyFlags(deps, deps.database.listProviders()),
@@ -290,12 +295,18 @@ export function createKipRpc(deps: RpcDeps) {
           const withKey = { ...record, hasApiKey: await hasApiKey(record.id) };
           await deps.registry.addOrUpdateProvider(withKey);
           await ensureDefaultProvider(deps, record);
+          deps.accountSync.recordMutation({ type: "provider", id: record.id });
           return withKey;
         },
         deleteProvider: async ({ provider }) => {
           await deleteApiKey(provider);
           deps.database.deleteProvider(provider);
           deps.registry.removeProvider(provider);
+          deps.accountSync.recordMutation({
+            type: "provider",
+            id: provider,
+            deleted: true,
+          });
         },
         testProvider: async ({ provider }) => {
           // Testing a paused gateway is a use of it: bring it up first.
@@ -348,6 +359,7 @@ export function createKipRpc(deps: RpcDeps) {
             savePluginValues(deps.database, plugin, values);
             notifyGatewaySettings(deps.database, plugin);
           }
+          deps.accountSync.recordMutation({ type: "plugin", id: plugin.id });
           return toPluginSummary(deps.database, plugin);
         },
         probePlugin: async ({ plugin: pluginId, values }) => {
@@ -396,6 +408,8 @@ export function createKipRpc(deps: RpcDeps) {
           await ensureDefaultProvider(deps, record);
           savePluginValues(deps.database, plugin, values);
           notifyGatewaySettings(deps.database, plugin);
+          deps.accountSync.recordMutation({ type: "provider", id: record.id });
+          deps.accountSync.recordMutation({ type: "plugin", id: plugin.id });
 
           const { proposal: _proposal, ...result } = outcome;
           return { ...result, provider: withKey };
@@ -458,8 +472,15 @@ export function createKipRpc(deps: RpcDeps) {
         uninstallCli: () => uninstallCli(),
 
         listMcpServers: () => deps.mcpManager.listStatuses(),
-        saveMcpServer: (config) => deps.mcpManager.saveServer(config),
-        deleteMcpServer: ({ id }) => deps.mcpManager.deleteServer(id),
+        saveMcpServer: async (config) => {
+          const saved = await deps.mcpManager.saveServer(config);
+          deps.accountSync.recordMutation({ type: "mcp", id: saved.id });
+          return saved;
+        },
+        deleteMcpServer: async ({ id }) => {
+          await deps.mcpManager.deleteServer(id);
+          deps.accountSync.recordMutation({ type: "mcp", id, deleted: true });
+        },
         testMcpServer: ({ id }) => deps.mcpManager.testServer(id),
         refreshMcpTools: ({ id }) => deps.mcpManager.refreshTools(id),
 
@@ -474,6 +495,7 @@ export function createKipRpc(deps: RpcDeps) {
         },
         setSkillEnabled: ({ id, enabled, workspaceId }) => {
           setSkillEnabledState(deps.database, id, enabled);
+          deps.accountSync.recordMutation({ type: "skillsDisabled" });
           const workspaceRoot = workspaceId
             ? deps.database.getWorkspace(workspaceId)?.rootPath
             : undefined;
@@ -486,7 +508,35 @@ export function createKipRpc(deps: RpcDeps) {
         getCueStatus: () => getCuePresetStatus(deps.mcpManager),
         requestCuePermission: ({ permission }) =>
           requestCuePermission(permission, Utils.openExternal),
-        setCueEnabled: (input) => setCuePresetEnabled(deps.mcpManager, input),
+        setCueEnabled: async (input) => {
+          const status = await setCuePresetEnabled(deps.mcpManager, input);
+          deps.accountSync.recordMutation({
+            type: "mcp",
+            id: status.serverId,
+            deleted: !status.configured,
+          });
+          return status;
+        },
+
+        getAccountStatus: (input) =>
+          deps.accountSync.getStatus({
+            refreshRemote: Boolean(input?.refreshRemote),
+          }),
+        registerAccount: (input) => deps.accountSync.register(input),
+        loginAccount: (input) => deps.accountSync.login(input),
+        logoutAccount: () => deps.accountSync.logout(),
+        syncAccountNow: async () => {
+          const result = await deps.accountSync.syncNow();
+          const status = await deps.accountSync.getStatus({
+            refreshRemote: true,
+          });
+          return { status, result };
+        },
+        updateAccountOptions: (input) => deps.accountSync.updateOptions(input),
+        changeAccountPassword: (input) =>
+          deps.accountSync.changePassword(input),
+        revokeAccountSession: ({ sessionId }) =>
+          deps.accountSync.revokeSession(sessionId),
       },
       messages: {},
     },
@@ -575,6 +625,7 @@ function rememberModelChoice(
   if (!deps.registry.getModel(provider, modelId)) return;
   deps.database.setSetting("defaultProvider", provider);
   deps.database.setSetting("defaultModelId", modelId);
+  deps.accountSync.recordMutation({ type: "preferences" });
 }
 
 async function settingsSnapshot(deps: RpcDeps): Promise<SettingsSnapshot> {

@@ -4,6 +4,8 @@
  * one-way message so it can be coalesced on the Bun side.
  */
 import type {
+  AccountStatus,
+  AccountSyncResult,
   AgentStreamEnvelope,
   ApprovalPolicy,
   ChatTurn,
@@ -274,6 +276,56 @@ export interface KipRPCSchema {
         params: { enabled: boolean; binaryPath?: string; args?: string[] };
         response: CuePresetStatus;
       };
+
+      /** Account & end-to-end encrypted cross-device configuration sync. */
+      getAccountStatus: {
+        params: { refreshRemote?: boolean } | void;
+        response: AccountStatus;
+      };
+      registerAccount: {
+        params: {
+          email: string;
+          password: string;
+          serverUrl?: string;
+          deviceName?: string;
+        };
+        response: AccountStatus;
+      };
+      loginAccount: {
+        params: {
+          email: string;
+          password: string;
+          serverUrl?: string;
+          deviceName?: string;
+        };
+        response: AccountStatus;
+      };
+      logoutAccount: { params: void; response: AccountStatus };
+      syncAccountNow: {
+        params: void;
+        response: { status: AccountStatus; result: AccountSyncResult };
+      };
+      updateAccountOptions: {
+        params: {
+          serverUrl?: string;
+          deviceName?: string;
+          autoSync?: boolean;
+          includeSecrets?: boolean;
+        };
+        response: AccountStatus;
+      };
+      changeAccountPassword: {
+        params: {
+          currentPassword: string;
+          newPassword: string;
+          revokeOtherSessions?: boolean;
+        };
+        response: AccountStatus;
+      };
+      revokeAccountSession: {
+        params: { sessionId: string };
+        response: AccountStatus;
+      };
     };
     messages: {};
   };
@@ -282,6 +334,10 @@ export interface KipRPCSchema {
     messages: {
       agentStreamEvent: AgentStreamEnvelope;
       syncStatus: { state: "idle" | "running" | "error"; message?: string };
+      /** Pushed when account sign-in/sync state changes. */
+      accountStatus: AccountStatus;
+      /** Pushed when remote account config has been applied locally. */
+      configSynced: { revision: number; syncedAt: number };
       /** Sent when the user clicks the notch indicator. */
       focusThread: { threadId: string };
       /** Window chrome state for the in-app buttons on Windows and Linux. */

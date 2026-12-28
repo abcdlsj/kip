@@ -20,6 +20,7 @@ import {
 } from "./skills/loader";
 import type { AgentStreamEnvelope } from "../shared/types";
 import { triggerSync } from "./sync/s3-sync";
+import { AccountSyncService } from "./sync/account-sync";
 import { prepareCefUserDataDir } from "./system/cef-guard";
 import { NotchIndicator, type NotchState } from "./system/notch";
 import { alignTrafficLightsOnMainThread } from "./system/objc";
@@ -159,6 +160,21 @@ const pluginWindows = new PluginWindows(
   database,
   process.platform === "darwin" ? "cef" : "native",
 );
+const accountSync = new AccountSyncService({
+  database,
+  hooks: {
+    onStatusChange: (status) => {
+      rpc.send.accountStatus(status);
+    },
+    onConfigApplied: async (info) => {
+      await registry.syncWithDatabase();
+      mcpManager.reloadConfigs();
+      orchestrator.reevaluateApprovals();
+      pluginWindows.refreshAll();
+      rpc.send.configSynced(info);
+    },
+  },
+});
 const rpc = createKipRpc({
   database,
   registry,
@@ -166,6 +182,7 @@ const rpc = createKipRpc({
   mcpManager,
   updater,
   pluginWindows,
+  accountSync,
   windowRef,
 });
 // Background services a plugin owns, only for providers the user already added.
@@ -394,6 +411,7 @@ Electrobun.events.on(
 );
 
 updater.startBackground();
+accountSync.startBackgroundSync();
 
 notch = new NotchIndicator(() => {
   const { threadId } = topThread();
@@ -413,6 +431,7 @@ function shutdown(): Promise<void> {
       syncTimer = null;
     }
     updater.stopBackground();
+    accountSync.dispose();
     if (notch) {
       notch.dispose();
       notch = null;

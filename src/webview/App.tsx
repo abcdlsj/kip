@@ -7,7 +7,9 @@ import { initAutoUpdateListeners } from "./lib/auto-update";
 import { stopThread } from "./lib/send";
 import { applyUpdateHandoff } from "./lib/update-handoff";
 import {
+  onAccountStatus,
   onAgentStream,
+  onConfigSynced,
   onFocusThread,
   onSyncStatus,
   onWindowState,
@@ -122,6 +124,20 @@ export default function App() {
     return onSyncStatus(({ state, message }) => {
       useUiStore.getState().setSyncState(state, message);
     });
+  }, []);
+
+  useEffect(() => {
+    const offStatus = onAccountStatus((status) => {
+      useUiStore.getState().setAccount(status);
+    });
+    const offSynced = onConfigSynced(() => {
+      const ui = useUiStore.getState();
+      void Promise.all([ui.refresh(), ui.refreshProviders()]);
+    });
+    return () => {
+      offStatus();
+      offSynced();
+    };
   }, []);
 
   useEffect(() => {

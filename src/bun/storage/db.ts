@@ -19,7 +19,7 @@ import type {
   Workspace,
 } from "../../shared/types";
 
-const DEFAULT_SETTINGS: Record<string, unknown> = {
+export const DEFAULT_SETTINGS: Record<string, unknown> = {
   theme: "system",
   approvalPolicy: "read-only-auto",
   defaultProvider: "",
@@ -289,6 +289,10 @@ export class KipDatabase {
           "ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
       )
       .run(key, JSON.stringify(value), Date.now());
+  }
+
+  deleteSetting(key: string): void {
+    this.db.prepare("DELETE FROM kv_settings WHERE key = ?").run(key);
   }
 
   listWorkspaces(): Workspace[] {

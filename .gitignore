@@ -18,3 +18,4 @@ credentials.enc
 /RELEASING.local.md
 dist-plugins/
 dist-cli/
+.wrangler/

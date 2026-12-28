@@ -568,3 +568,46 @@ export interface CuePresetStatus {
   permissions: ComputerUsePermissions;
   installHint: string;
 }
+
+export interface AccountSessionInfo {
+  id: string;
+  deviceName: string;
+  createdAt: number;
+  lastSeenAt: number;
+  current: boolean;
+}
+
+export interface AccountSyncSummary {
+  preferences: number;
+  providers: number;
+  mcpServers: number;
+  plugins: number;
+  skills: number;
+}
+
+export interface AccountStatus {
+  signedIn: boolean;
+  email: string | null;
+  userId: string | null;
+  sessionId: string | null;
+  serverUrl: string;
+  deviceName: string;
+  autoSync: boolean;
+  includeSecrets: boolean;
+  revision: number;
+  lastSyncedAt: number | null;
+  lastSyncedByDevice: string | null;
+  lastError: string | null;
+  syncing: boolean;
+  sessions: AccountSessionInfo[];
+  summary: AccountSyncSummary;
+}
+
+export interface AccountSyncResult {
+  revision: number;
+  pushed: boolean;
+  pulled: boolean;
+  merged: boolean;
+  syncedAt: number;
+  summary: AccountSyncSummary;
+}

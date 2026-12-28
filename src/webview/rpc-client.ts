@@ -4,7 +4,11 @@
  */
 import { Electroview } from "electrobun/view";
 import type { KipRPCSchema } from "../shared/rpc-schema";
-import type { AgentStreamEnvelope, UpdateStatus } from "../shared/types";
+import type {
+  AccountStatus,
+  AgentStreamEnvelope,
+  UpdateStatus,
+} from "../shared/types";
 
 type StreamListener = (payload: AgentStreamEnvelope) => void;
 type SyncListener = (payload: {
@@ -17,10 +21,17 @@ type FocusListener = (payload: { threadId: string }) => void;
 type WindowStateListener = (payload: { maximized: boolean }) => void;
 
 type UpdateListener = (payload: UpdateStatus) => void;
+type AccountStatusListener = (payload: AccountStatus) => void;
+type ConfigSyncedListener = (payload: {
+  revision: number;
+  syncedAt: number;
+}) => void;
 
 const streamListeners = new Set<StreamListener>();
 const windowStateListeners = new Set<WindowStateListener>();
 const focusListeners = new Set<FocusListener>();
+const accountStatusListeners = new Set<AccountStatusListener>();
+const configSyncedListeners = new Set<ConfigSyncedListener>();
 
 /** The Bun side asks the view to open a thread (from the notch indicator). */
 export function onFocusThread(listener: FocusListener): () => void {
@@ -52,6 +63,16 @@ export function onUpdateStatus(listener: UpdateListener): () => void {
   return () => updateListeners.delete(listener);
 }
 
+export function onAccountStatus(listener: AccountStatusListener): () => void {
+  accountStatusListeners.add(listener);
+  return () => accountStatusListeners.delete(listener);
+}
+
+export function onConfigSynced(listener: ConfigSyncedListener): () => void {
+  configSyncedListeners.add(listener);
+  return () => configSyncedListeners.delete(listener);
+}
+
 const rpc = Electroview.defineRPC<KipRPCSchema>({
   maxRequestTime: 60_000,
   handlers: {
@@ -71,6 +92,12 @@ const rpc = Electroview.defineRPC<KipRPCSchema>({
       },
       updateStatus: (payload) => {
         for (const listener of updateListeners) listener(payload);
+      },
+      accountStatus: (payload) => {
+        for (const listener of accountStatusListeners) listener(payload);
+      },
+      configSynced: (payload) => {
+        for (const listener of configSyncedListeners) listener(payload);
       },
     },
   },

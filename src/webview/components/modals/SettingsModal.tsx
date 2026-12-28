@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Sparkles,
   Terminal,
+  User,
   X,
 } from "lucide-react";
 import type {
@@ -21,6 +22,7 @@ import type {
 import { activateUpdate, checkForUpdatesNow } from "../../lib/auto-update";
 import { modShortcut } from "../../lib/platform";
 import { useUiStore } from "../../stores/ui-store";
+import { AccountPanel } from "./AccountPanel";
 import { CliPanel } from "./CliPanel";
 import { McpPanel } from "./McpPanel";
 import { PluginsPanel } from "./PluginsPanel";
@@ -29,6 +31,7 @@ import { SkillsPanel } from "./SkillsPanel";
 import { SyncPanel } from "./SyncPanel";
 
 const TABS = [
+  { id: "account", label: "Account", icon: User },
   { id: "providers", label: "Providers", icon: Boxes },
   { id: "mcp", label: "MCP & Cue", icon: Plug },
   { id: "skills", label: "Skills", icon: Sparkles },
@@ -164,6 +167,7 @@ export function SettingsModal() {
                 <X size={14} strokeWidth={1.5} />
               </button>
             </Dialog.Close>
+            {tab === "account" && <AccountPanel />}
             {tab === "providers" && <ProvidersPanel providers={providers} />}
             {tab === "mcp" && <McpPanel />}
             {tab === "skills" && <SkillsPanel />}

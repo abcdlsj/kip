@@ -1,6 +1,7 @@
 /** Chrome, theme, preferences, and palette state. */
 import { create } from "zustand";
 import type {
+  AccountStatus,
   ApprovalPolicy,
   CliTuiLayout,
   ProviderRecord,
@@ -13,6 +14,7 @@ import { request } from "../rpc-client";
 import { applyTheme, watchSystemTheme } from "../lib/theme";
 
 type SettingsTab =
+  | "account"
   | "providers"
   | "mcp"
   | "skills"
@@ -25,6 +27,7 @@ type SettingsTab =
 interface UiState {
   settings: SettingsSnapshot | null;
   providers: ProviderRecord[];
+  account: AccountStatus | null;
   theme: ThemeMode;
   sidebarCollapsed: boolean;
   commandOpen: boolean;
@@ -47,6 +50,8 @@ interface UiState {
   initialize: () => Promise<void>;
   refresh: () => Promise<void>;
   refreshProviders: () => Promise<void>;
+  refreshAccount: (refreshRemote?: boolean) => Promise<void>;
+  setAccount: (account: AccountStatus) => void;
   setTheme: (theme: ThemeMode) => Promise<void>;
   setApprovalPolicy: (policy: ApprovalPolicy) => Promise<void>;
   setDefaultThinking: (level: ThinkingLevel) => Promise<void>;
@@ -69,6 +74,7 @@ export const NEW_THREAD_DRAFT = "__new__";
 export const useUiStore = create<UiState>((set, get) => ({
   settings: null,
   providers: [],
+  account: null,
   theme: "system",
   sidebarCollapsed: false,
   commandOpen: false,
@@ -112,8 +118,11 @@ export const useUiStore = create<UiState>((set, get) => ({
     const providers = await request("listProviders", undefined);
     set({ providers });
     // The first check may finish before the view exists; ask once on boot.
-    const update = await request("updaterGetStatus", undefined);
-    set({ update });
+    const [update, account] = await Promise.all([
+      request("updaterGetStatus", undefined),
+      request("getAccountStatus", { refreshRemote: false }).catch(() => null),
+    ]);
+    set({ update, account });
     if (!systemListenerAttached) {
       systemListenerAttached = true;
       watchSystemTheme(() => get().theme);
@@ -134,6 +143,13 @@ export const useUiStore = create<UiState>((set, get) => ({
     const providers = await request("listProviders", undefined);
     set({ providers });
   },
+
+  refreshAccount: async (refreshRemote = false) => {
+    const account = await request("getAccountStatus", { refreshRemote });
+    set({ account });
+  },
+
+  setAccount: (account) => set({ account }),
 
   setTheme: async (theme) => {
     set({ theme });
