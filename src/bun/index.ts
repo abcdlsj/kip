@@ -24,6 +24,14 @@ import { AccountSyncService } from "./sync/account-sync";
 import { prepareCefUserDataDir } from "./system/cef-guard";
 import { NotchIndicator, type NotchState } from "./system/notch";
 import { alignTrafficLightsOnMainThread } from "./system/objc";
+import {
+  extractDeepLinkFromArgv,
+  forwardDeepLinkToRunningInstance,
+  parseKipDeepLink,
+  registerWindowsProtocolHandler,
+  startDeepLinkServer,
+  type DeepLinkServerHandle,
+} from "./system/protocol";
 import { applyWindowsDpiAwareness } from "./system/windows-dpi";
 import { defaultUpdateCacheDir, UpdateManager } from "./updater";
 import { PluginWindows } from "./plugins/windows";
@@ -40,6 +48,19 @@ import {
 
 // Must run before the first window exists, so it cannot move below.
 applyWindowsDpiAwareness();
+
+// If launched via a `kip://` deep link on Windows/Linux while another Kip
+// instance is already active, forward the URL and exit before opening a window.
+const initialDeepLinkArg = extractDeepLinkFromArgv(process.argv.slice(1));
+if (initialDeepLinkArg && process.platform !== "darwin") {
+  const forwarded = await forwardDeepLinkToRunningInstance(
+    getDataDir(),
+    initialDeepLinkArg,
+  );
+  if (forwarded) {
+    process.exit(0);
+  }
+}
 
 const DEV_SERVER_PORT = 5173;
 const DEV_SERVER_URL = `http://localhost:${DEV_SERVER_PORT}`;
@@ -160,6 +181,8 @@ const pluginWindows = new PluginWindows(
   database,
   process.platform === "darwin" ? "cef" : "native",
 );
+let pendingNavigation: { tab: "account" } | null = null;
+
 const accountSync = new AccountSyncService({
   database,
   appVersion: localVersion,
@@ -186,6 +209,11 @@ const rpc = createKipRpc({
   pluginWindows,
   accountSync,
   windowRef,
+  takePendingNavigation: () => {
+    const next = pendingNavigation;
+    pendingNavigation = null;
+    return next;
+  },
 });
 // Background services a plugin owns, only for providers the user already added.
 startPlugins(database);
@@ -393,6 +421,26 @@ function focusMainWindow(): void {
   }
 }
 
+let deepLinkServer: DeepLinkServerHandle | null = null;
+
+async function handleIncomingDeepLink(rawUrl: string): Promise<void> {
+  const parsed = parseKipDeepLink(rawUrl);
+  if (!parsed) return;
+  if (parsed.kind === "account-connect") {
+    try {
+      await accountSync.connectServer(parsed.serverUrl);
+      pendingNavigation = { tab: "account" };
+      focusMainWindow();
+      rpc.send.openSettings({ tab: "account" });
+    } catch (error) {
+      console.error(
+        "Failed to handle account deep link:",
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+}
+
 createMainWindow();
 
 // macOS Dock / Spotlight / `open -a Kip` sends reopen when Kip is already running
@@ -400,6 +448,26 @@ createMainWindow();
 Electrobun.events.on("reopen", () => {
   focusMainWindow();
 });
+
+// macOS custom URL scheme (`kip://account/connect?server=...`) handler.
+Electrobun.events.on("open-url", (event: { data?: { url?: string } }) => {
+  const url = event?.data?.url;
+  if (typeof url === "string" && url.trim()) {
+    void handleIncomingDeepLink(url);
+  }
+});
+
+if (process.platform === "win32") {
+  registerWindowsProtocolHandler();
+}
+if (process.platform !== "darwin") {
+  deepLinkServer = startDeepLinkServer(getDataDir(), (url) => {
+    void handleIncomingDeepLink(url);
+  });
+}
+if (initialDeepLinkArg) {
+  void handleIncomingDeepLink(initialDeepLinkArg);
+}
 
 // Run bounded cleanup before native Cmd+Q exits so sidecars, notch window,
 // and SQLite are released cleanly without leaving a zombie holding CEF locks.
@@ -434,6 +502,10 @@ function shutdown(): Promise<void> {
     }
     updater.stopBackground();
     accountSync.dispose();
+    if (deepLinkServer) {
+      deepLinkServer.dispose();
+      deepLinkServer = null;
+    }
     if (notch) {
       notch.dispose();
       notch = null;

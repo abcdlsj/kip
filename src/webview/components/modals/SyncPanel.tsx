@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import type { SyncConfig, SyncProvider } from "../../../shared/types";
 import { request } from "../../rpc-client";
-import { useUiStore } from "../../stores/ui-store";
+import { isAccountActivated, useUiStore } from "../../stores/ui-store";
 import { useWorkspaceStore } from "../../stores/workspace-store";
 
 interface SyncNotice {
@@ -21,6 +21,9 @@ interface SyncNotice {
 
 export function SyncPanel() {
   const syncState = useUiStore((state) => state.syncState);
+  const account = useUiStore((state) => state.account);
+  const openSettings = useUiStore((state) => state.openSettings);
+  const accountActivated = isAccountActivated(account);
   const activeThreadId = useWorkspaceStore((state) => state.activeThreadId);
   const [config, setConfig] = useState<SyncConfig | null>(null);
   const [form, setForm] = useState({
@@ -485,6 +488,27 @@ export function SyncPanel() {
           </button>
         </div>
       </div>
+
+      {!accountActivated && (
+        <div className="mt-5 flex items-center justify-between gap-3 border-t hairline pt-4">
+          <div className="min-w-0">
+            <h3 className="text-[12.5px] font-medium text-[var(--text-secondary)]">
+              Self-hosted account sync
+            </h3>
+            <p className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
+              Optional end-to-end encrypted sync for providers, MCP servers, and
+              skills via your own server.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => openSettings("account")}
+            className="btn-secondary h-7.5 shrink-0 rounded-[7px] px-2.5 text-[11.5px]"
+          >
+            Connect server…
+          </button>
+        </div>
+      )}
 
       {status && (
         <p

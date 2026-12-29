@@ -21,7 +21,7 @@ import type {
 } from "../../../shared/types";
 import { activateUpdate, checkForUpdatesNow } from "../../lib/auto-update";
 import { modShortcut } from "../../lib/platform";
-import { useUiStore } from "../../stores/ui-store";
+import { isAccountActivated, useUiStore } from "../../stores/ui-store";
 import { AccountPanel } from "./AccountPanel";
 import { CliPanel } from "./CliPanel";
 import { McpPanel } from "./McpPanel";
@@ -30,7 +30,7 @@ import { ProvidersPanel } from "./ProvidersPanel";
 import { SkillsPanel } from "./SkillsPanel";
 import { SyncPanel } from "./SyncPanel";
 
-const TABS = [
+const ALL_TABS = [
   { id: "account", label: "Account", icon: User },
   { id: "providers", label: "Providers", icon: Boxes },
   { id: "mcp", label: "MCP & Cue", icon: Plug },
@@ -49,6 +49,11 @@ export function SettingsModal() {
   const close = useUiStore((state) => state.closeSettings);
   const settings = useUiStore((state) => state.settings);
   const providers = useUiStore((state) => state.providers);
+  const account = useUiStore((state) => state.account);
+  const showAccountTab = isAccountActivated(account) || tab === "account";
+  const tabs = showAccountTab
+    ? ALL_TABS
+    : ALL_TABS.filter((item) => item.id !== "account");
   const setTheme = useUiStore((state) => state.setTheme);
   const setApprovalPolicy = useUiStore((state) => state.setApprovalPolicy);
   const setDefaultThinking = useUiStore((state) => state.setDefaultThinking);
@@ -83,7 +88,7 @@ export function SettingsModal() {
               Settings
             </p>
             <div className="space-y-0.5">
-              {TABS.map((item) => {
+              {tabs.map((item) => {
                 const Icon = item.icon;
                 const active = tab === item.id;
                 return (

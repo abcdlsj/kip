@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadMcpConfigs, saveMcpConfigs } from "../src/bun/mcp/config";
 import { KipDatabase } from "../src/bun/storage/db";
+import { resolveAccountBuildConfig } from "../scripts/account-build-config";
 import {
   AccountSyncService,
   DEFAULT_ACCOUNT_SERVER_URL,
@@ -26,6 +27,8 @@ import {
   unwrapMvkWithRecoveryKey,
   type SecretStore,
 } from "../src/bun/sync/account-sync";
+
+const TEST_ACCOUNT_SERVER_URL = "https://id.example.com";
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -151,9 +154,9 @@ async function sealMvkForPeer(
 }
 
 /**
- * Self-contained Songjian ID Protocol v1 mock server matching `account/docs/PROTOCOL.md`.
+ * Self-contained Account Protocol v1 mock server.
  */
-interface MockSongjianIdServer {
+interface MockAccountServer {
   email: string;
   mvk: Uint8Array<ArrayBuffer>;
   recoveryKey: string;
@@ -178,10 +181,10 @@ interface MockSongjianIdServer {
   } | null;
 }
 
-async function createMockSongjianIdServer(
+async function createMockAccountServer(
   nowFn: () => number,
-): Promise<MockSongjianIdServer> {
-  const email = "songjian@songjian.li";
+): Promise<MockAccountServer> {
+  const email = "owner@example.com";
   const userId = "usr_owner_1";
   const mvk = generateVaultKey();
   const recoverySecret = new Uint8Array(new ArrayBuffer(20));
@@ -258,7 +261,7 @@ async function createMockSongjianIdServer(
   const userDto = {
     id: userId,
     email,
-    displayName: "Songjian",
+    displayName: "Owner",
     isOwner: true,
     plan: "owner",
     prfSalt: "salt_demo",
@@ -719,6 +722,7 @@ function createDevice(
   const service = new AccountSyncService({
     database,
     dataDir: dir,
+    defaultServerUrl: TEST_ACCOUNT_SERVER_URL,
     secretStore: store,
     fetchImpl,
     openExternal: (url) => {
@@ -750,7 +754,7 @@ function createDevice(
   };
 }
 
-describe("Songjian ID Protocol v1 crypto in Kip", () => {
+describe("Account Protocol v1 crypto in Kip", () => {
   test("recovery key format/parse and MVK wrap/unwrap reject wrong key", async () => {
     const mvk = generateVaultKey();
     const secret = new Uint8Array(new ArrayBuffer(20));
@@ -818,7 +822,7 @@ describe("Songjian ID Protocol v1 crypto in Kip", () => {
   });
 });
 
-describe("Songjian ID cross-device config sync", () => {
+describe("Account cross-device config sync", () => {
   test("Browser PKCE SSO, Device Code Flow, LWW merge, rotating refresh, revocation, and Recovery Key login", async () => {
     let clock = 1_760_000_000_000;
     const tick = (deltaMs = 1_000) => {
@@ -826,7 +830,7 @@ describe("Songjian ID cross-device config sync", () => {
       return clock;
     };
 
-    const server = await createMockSongjianIdServer(() => clock);
+    const server = await createMockAccountServer(() => clock);
     const devA = createDevice("mac-a", server.fetchImpl, () => clock, (url) => {
       void server.approveOAuthUrl(url);
     });
@@ -834,10 +838,10 @@ describe("Songjian ID cross-device config sync", () => {
     const devC = createDevice("mac-c", server.fetchImpl, () => clock);
 
     try {
-      // Legacy kip-sync URL migrates automatically to id.songjian.li
-      devA.database.setSetting("account.serverUrl", "https://kip-sync.songjian.li");
+      // Unconfigured build defaults to empty URL (open-source default)
+      expect(DEFAULT_ACCOUNT_SERVER_URL).toBe("");
       const preStatus = await devA.service.getStatus();
-      expect(preStatus.serverUrl).toBe(DEFAULT_ACCOUNT_SERVER_URL);
+      expect(preStatus.serverUrl).toBe(TEST_ACCOUNT_SERVER_URL);
 
       // 1. Seed Device A with rich Kip configuration
       devA.database.setSetting("theme", "dark");
@@ -1043,7 +1047,7 @@ describe("Songjian ID cross-device config sync", () => {
 
   test("Browser SSO without PRF leaves vault locked until unlockVault(recoveryKey)", async () => {
     const clock = 1_760_050_000_000;
-    const server = await createMockSongjianIdServer(() => clock);
+    const server = await createMockAccountServer(() => clock);
     const devA = createDevice("seed", server.fetchImpl, () => clock);
     const devNoPrf = createDevice(
       "noprf",
@@ -1081,7 +1085,7 @@ describe("Songjian ID cross-device config sync", () => {
 
   test("includeSecrets=false omits provider API keys and MCP headers on export", async () => {
     const clock = 1_760_100_000_000;
-    const server = await createMockSongjianIdServer(() => clock);
+    const server = await createMockAccountServer(() => clock);
     const dev = createDevice("nosecrets", server.fetchImpl, () => clock);
 
     try {
@@ -1120,7 +1124,7 @@ describe("Songjian ID cross-device config sync", () => {
 
   test("optimistic lock handles true 409 revision_conflict on PUT", async () => {
     let clock = 1_760_200_000_000;
-    const server = await createMockSongjianIdServer(() => clock);
+    const server = await createMockAccountServer(() => clock);
     let interceptedFirstPut = false;
 
     const devA = createDevice("race-a", server.fetchImpl, () => clock);
@@ -1193,6 +1197,174 @@ describe("Songjian ID cross-device config sync", () => {
     } finally {
       devA.cleanup();
       devB.cleanup();
+    }
+  });
+});
+
+describe("Compile-time account feature gate", () => {
+  test("resolveAccountBuildConfig follows KIP_ACCOUNT_URL > ACCOUNT_URL > config file and defaults off", () => {
+    const tmpHome = mkdtempSync(join(tmpdir(), "kip-acct-cfg-"));
+    try {
+      // 1. No env and no config file -> disabled (open-source default)
+      expect(
+        resolveAccountBuildConfig({ env: {}, homeDir: tmpHome }),
+      ).toEqual({ enabled: false, serverUrl: "", source: "disabled" });
+
+      // 2. Local ~/.config/account/url enables account feature (comments ignored, trailing slash stripped)
+      const cfgDir = join(tmpHome, ".config", "account");
+      mkdirSync(cfgDir, { recursive: true });
+      writeFileSync(
+        join(cfgDir, "url"),
+        "# personal account endpoint\nhttps://id.example.com/\n",
+        "utf8",
+      );
+      expect(
+        resolveAccountBuildConfig({ env: {}, homeDir: tmpHome }),
+      ).toEqual({
+        enabled: true,
+        serverUrl: "https://id.example.com",
+        source: "config_file",
+      });
+
+      // 3. CI ignores local ~/.config/account/url so public releases stay pure open-source
+      expect(
+        resolveAccountBuildConfig({ env: { CI: "true" }, homeDir: tmpHome }),
+      ).toEqual({ enabled: false, serverUrl: "", source: "disabled" });
+
+      // 4. Explicit opt-out overrides local config file
+      expect(
+        resolveAccountBuildConfig({
+          env: { ACCOUNT_URL: "off" },
+          homeDir: tmpHome,
+        }),
+      ).toEqual({ enabled: false, serverUrl: "", source: "disabled" });
+
+      // 5. ACCOUNT_URL overrides config file; KIP_ACCOUNT_URL overrides ACCOUNT_URL
+      expect(
+        resolveAccountBuildConfig({
+          env: { ACCOUNT_URL: "https://global.example.com/" },
+          homeDir: tmpHome,
+        }),
+      ).toEqual({
+        enabled: true,
+        serverUrl: "https://global.example.com",
+        source: "ACCOUNT_URL",
+      });
+      expect(
+        resolveAccountBuildConfig({
+          env: {
+            ACCOUNT_URL: "https://global.example.com",
+            KIP_ACCOUNT_URL: "https://kip-only.example.com/",
+          },
+          homeDir: tmpHome,
+        }),
+      ).toEqual({
+        enabled: true,
+        serverUrl: "https://kip-only.example.com",
+        source: "KIP_ACCOUNT_URL",
+      });
+
+      // 6. Invalid URL fails fast at build time
+      expect(() =>
+        resolveAccountBuildConfig({
+          env: { ACCOUNT_URL: "not-a-url" },
+          homeDir: tmpHome,
+        }),
+      ).toThrow(/Invalid ACCOUNT_URL/);
+    } finally {
+      rmSync(tmpHome, { recursive: true, force: true });
+    }
+  });
+
+  test("AccountSyncService with enabled=false is inert and rejects sign-in", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kip-acct-off-"));
+    const database = new KipDatabase(join(dir, "kip.sqlite"));
+    let fetchCalls = 0;
+    const service = new AccountSyncService({
+      database,
+      dataDir: dir,
+      enabled: false,
+      fetchImpl: (async () => {
+        fetchCalls += 1;
+        return new Response("nope", { status: 500 });
+      }) as unknown as typeof fetch,
+    });
+    try {
+      const status = await service.getStatus({ refreshRemote: true });
+      expect(status.signedIn).toBe(false);
+      expect(status.serverUrl).toBe("");
+      service.recordMutation({ type: "preferences" });
+      service.startBackgroundSync();
+      expect(fetchCalls).toBe(0);
+      await expect(service.startBrowserSignIn()).rejects.toThrow(/disabled/i);
+      await expect(service.startDeviceSignIn()).rejects.toThrow(/disabled/i);
+      await expect(service.syncNow()).rejects.toThrow(/disabled/i);
+    } finally {
+      service.dispose();
+      database.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("Option 2 runtime activation: zero keychain/network reads until server connected, then clean disconnect", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kip-acct-opt2-"));
+    const database = new KipDatabase(join(dir, "kip.sqlite"));
+    let secretReads = 0;
+    let fetchCalls = 0;
+    const { store } = createMemorySecretStore();
+    const trackedStore: SecretStore = {
+      get: async (key) => {
+        secretReads += 1;
+        return store.get(key);
+      },
+      set: store.set,
+      delete: store.delete,
+    };
+
+    const service = new AccountSyncService({
+      database,
+      dataDir: dir,
+      defaultServerUrl: "",
+      secretStore: trackedStore,
+      fetchImpl: (async () => {
+        fetchCalls += 1;
+        return new Response("unexpected", { status: 500 });
+      }) as unknown as typeof fetch,
+    });
+
+    try {
+      // Unconfigured public release: completely dormant
+      expect(service.isActivated()).toBe(false);
+      const initial = await service.getStatus({ refreshRemote: true });
+      expect(initial.signedIn).toBe(false);
+      expect(initial.serverUrl).toBe("");
+      service.recordMutation({ type: "preferences" });
+      service.startBackgroundSync();
+      expect(secretReads).toBe(0);
+      expect(fetchCalls).toBe(0);
+
+      // Reject insecure remote URLs and embedded credentials
+      await expect(
+        service.connectServer("http://evil.example.com"),
+      ).rejects.toThrow();
+      await expect(
+        service.connectServer("https://user:pass@id.example.com"),
+      ).rejects.toThrow();
+
+      // Connect a valid self-hosted server at runtime
+      const connected = await service.connectServer("https://id.example.com/");
+      expect(service.isActivated()).toBe(true);
+      expect(connected.serverUrl).toBe("https://id.example.com");
+      expect(connected.signedIn).toBe(false);
+
+      // Disconnect returns to pure-local dormant mode
+      const disconnected = await service.disconnectServer();
+      expect(service.isActivated()).toBe(false);
+      expect(disconnected.serverUrl).toBe("");
+    } finally {
+      service.dispose();
+      database.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

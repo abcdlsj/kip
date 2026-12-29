@@ -11,6 +11,7 @@ import {
   onAgentStream,
   onConfigSynced,
   onFocusThread,
+  onOpenSettings,
   onSyncStatus,
   onWindowState,
   request,
@@ -38,6 +39,14 @@ export default function App() {
         }
       } catch {
         // Best-effort handoff restore must never block boot.
+      }
+      try {
+        const pendingNav = await request("takePendingNavigation", undefined);
+        if (pendingNav && !cancelled) {
+          useUiStore.getState().openSettings(pendingNav.tab);
+        }
+      } catch {
+        // Best-effort deep-link navigation restore must never block boot.
       }
       if (!cancelled) setBooted(true);
     })();
@@ -134,9 +143,14 @@ export default function App() {
       const ui = useUiStore.getState();
       void Promise.all([ui.refresh(), ui.refreshProviders()]);
     });
+    const offOpenSettings = onOpenSettings(({ tab }) => {
+      useUiStore.getState().openSettings(tab);
+      void request("takePendingNavigation", undefined).catch(() => undefined);
+    });
     return () => {
       offStatus();
       offSynced();
+      offOpenSettings();
     };
   }, []);
 

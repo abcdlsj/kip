@@ -26,12 +26,14 @@ type ConfigSyncedListener = (payload: {
   revision: number;
   syncedAt: number;
 }) => void;
+type OpenSettingsListener = (payload: { tab: "account" }) => void;
 
 const streamListeners = new Set<StreamListener>();
 const windowStateListeners = new Set<WindowStateListener>();
 const focusListeners = new Set<FocusListener>();
 const accountStatusListeners = new Set<AccountStatusListener>();
 const configSyncedListeners = new Set<ConfigSyncedListener>();
+const openSettingsListeners = new Set<OpenSettingsListener>();
 
 /** The Bun side asks the view to open a thread (from the notch indicator). */
 export function onFocusThread(listener: FocusListener): () => void {
@@ -73,6 +75,11 @@ export function onConfigSynced(listener: ConfigSyncedListener): () => void {
   return () => configSyncedListeners.delete(listener);
 }
 
+export function onOpenSettings(listener: OpenSettingsListener): () => void {
+  openSettingsListeners.add(listener);
+  return () => openSettingsListeners.delete(listener);
+}
+
 const rpc = Electroview.defineRPC<KipRPCSchema>({
   maxRequestTime: 60_000,
   handlers: {
@@ -98,6 +105,9 @@ const rpc = Electroview.defineRPC<KipRPCSchema>({
       },
       configSynced: (payload) => {
         for (const listener of configSyncedListeners) listener(payload);
+      },
+      openSettings: (payload) => {
+        for (const listener of openSettingsListeners) listener(payload);
       },
     },
   },

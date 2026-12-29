@@ -9,6 +9,7 @@ import {
   Fingerprint,
   KeyRound,
   Laptop,
+  Link2,
   Loader2,
   Lock,
   LogOut,
@@ -16,11 +17,16 @@ import {
   RefreshCw,
   Server,
   ShieldAlert,
+  Unlink,
 } from "lucide-react";
 import type {
   AccountStatus,
   DeviceSignInChallenge,
 } from "../../../shared/types";
+import {
+  ACCOUNT_FEATURE_ENABLED,
+  DEFAULT_ACCOUNT_SERVER_URL,
+} from "../../../shared/build-config";
 import { request } from "../../rpc-client";
 import { useUiStore } from "../../stores/ui-store";
 
@@ -31,7 +37,7 @@ interface Notice {
   text: string;
 }
 
-const DEFAULT_SERVER_URL = "https://id.songjian.li";
+const DEFAULT_SERVER_URL = DEFAULT_ACCOUNT_SERVER_URL;
 
 function formatRelativeTime(timestamp: number | null): string {
   if (!timestamp) return "Never";
@@ -78,6 +84,9 @@ export function AccountPanel() {
   const [serverUrl, setServerUrl] = useState(
     account?.serverUrl ?? DEFAULT_SERVER_URL,
   );
+  const [connectUrlInput, setConnectUrlInput] = useState(
+    account?.serverUrl ?? DEFAULT_SERVER_URL,
+  );
   const [deviceName, setDeviceName] = useState(account?.deviceName ?? "");
   const [showRecovery, setShowRecovery] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -98,11 +107,17 @@ export function AccountPanel() {
 
   useEffect(() => {
     let active = true;
-    void request("getAccountStatus", { refreshRemote: true })
+    const shouldRefreshRemote = Boolean(
+      useUiStore.getState().account?.signedIn,
+    );
+    void request("getAccountStatus", { refreshRemote: shouldRefreshRemote })
       .then((status) => {
         if (!active) return;
         setAccount(status);
         setServerUrl(status.serverUrl);
+        if (status.serverUrl) {
+          setConnectUrlInput(status.serverUrl);
+        }
         setDeviceName(status.deviceName);
       })
       .catch(() => undefined);
@@ -114,6 +129,9 @@ export function AccountPanel() {
   useEffect(() => {
     if (!account) return;
     setServerUrl(account.serverUrl);
+    if (account.serverUrl) {
+      setConnectUrlInput(account.serverUrl);
+    }
     setDeviceName(account.deviceName);
   }, [account?.serverUrl, account?.deviceName]);
 
@@ -153,7 +171,7 @@ export function AccountPanel() {
             setNotice({
               tone: "ok",
               text: res.account.vaultUnlocked
-                ? "Signed in via Songjian ID and synced configuration."
+                ? "Signed in and synced configuration."
                 : "Signed in. Enter your recovery key to unlock encrypted sync.",
             });
             break;
@@ -212,7 +230,7 @@ export function AccountPanel() {
       setNotice({
         tone: "ok",
         text: next.vaultUnlocked
-          ? "Signed in with Songjian ID and configuration synced."
+          ? "Signed in and configuration synced."
           : "Signed in. Enter your recovery key to unlock encrypted sync.",
       });
     } catch (error) {
@@ -382,6 +400,61 @@ export function AccountPanel() {
     }
   };
 
+  const handleConnectServer = async (event: FormEvent) => {
+    event.preventDefault();
+    const target = connectUrlInput.trim();
+    if (!target) return;
+    setBusy("connect");
+    setNotice(null);
+    try {
+      const next = await request("connectAccountServer", { serverUrl: target });
+      setAccount(next);
+      setServerUrl(next.serverUrl);
+      setConnectUrlInput(next.serverUrl);
+      setNotice({
+        tone: "ok",
+        text: `Connected to ${hostFromUrl(next.serverUrl)}. Sign in below to sync.`,
+      });
+    } catch (error) {
+      setNotice({
+        tone: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Enter a valid https:// account server URL.",
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDisconnectServer = async () => {
+    setBusy("disconnect");
+    setNotice(null);
+    try {
+      const next = await request("disconnectAccountServer", undefined);
+      setAccount(next);
+      setServerUrl(next.serverUrl);
+      setConnectUrlInput(next.serverUrl);
+      setDeviceChallenge(null);
+      setShowAdvanced(false);
+      setNotice({
+        tone: "info",
+        text: "Account server disconnected. Kip is back in pure-local mode.",
+      });
+    } catch (error) {
+      setNotice({
+        tone: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Failed to disconnect server.",
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleOpenConsole = async () => {
     try {
       await request("openAccountConsole", {
@@ -435,10 +508,17 @@ export function AccountPanel() {
   };
 
   const signedIn = Boolean(account?.signedIn && account.email);
+  const effectiveServerUrl = (
+    serverUrl ||
+    account?.serverUrl ||
+    DEFAULT_SERVER_URL
+  ).trim();
+  const hasConfiguredServer = Boolean(effectiveServerUrl);
+  const canDisconnectServer = !ACCOUNT_FEATURE_ENABLED && !signedIn;
   const avatarLetter = (
     account?.displayName?.[0] ??
     account?.email?.[0] ??
-    "S"
+    "A"
   ).toUpperCase();
   const summary = account?.summary ?? {
     preferences: 0,
@@ -452,24 +532,76 @@ export function AccountPanel() {
     <div>
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-[15px] font-semibold">Songjian ID</h2>
+          <h2 className="text-[15px] font-semibold">Account</h2>
           <p className="mt-1 max-w-[440px] text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-            Passwordless personal account for syncing providers, MCP servers,
+            Optional self-hosted account for syncing providers, MCP servers,
             plugins, skills, and preferences with end-to-end encryption.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void handleOpenConsole()}
-          className="btn-ghost h-7 shrink-0 rounded-[7px] px-2 text-[11.5px]"
-          title="Open Songjian ID web console"
-        >
-          <span>{hostFromUrl(serverUrl)}</span>
-          <ExternalLink size={11} strokeWidth={1.6} />
-        </button>
+        {hasConfiguredServer && (
+          <button
+            type="button"
+            onClick={() => void handleOpenConsole()}
+            className="btn-ghost h-7 shrink-0 rounded-[7px] px-2 text-[11.5px]"
+            title="Open account web console"
+          >
+            <span>{hostFromUrl(effectiveServerUrl)}</span>
+            <ExternalLink size={11} strokeWidth={1.6} />
+          </button>
+        )}
       </div>
 
-      {!signedIn ? (
+      {!signedIn && !hasConfiguredServer ? (
+        <div className="mt-4">
+          <form
+            onSubmit={(event) => void handleConnectServer(event)}
+            className="rounded-[11px] border hairline bg-[var(--bg-subtle)] p-4"
+          >
+            <div className="text-[13px] font-medium text-[var(--text-primary)]">
+              Connect a self-hosted account server
+            </div>
+            <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-secondary)]">
+              Enter your identity server URL, or click{" "}
+              <span className="font-medium text-[var(--text-primary)]">
+                Connect Kip
+              </span>{" "}
+              in your server’s web console to configure automatically.
+            </p>
+            <div className="mt-3 flex items-center gap-2">
+              <input
+                type="url"
+                required
+                autoFocus
+                value={connectUrlInput}
+                onChange={(event) => setConnectUrlInput(event.target.value)}
+                placeholder="https://id.example.com"
+                className="settings-input flex-1 font-mono text-[12px]"
+              />
+              <button
+                type="submit"
+                disabled={busy !== null || !connectUrlInput.trim()}
+                className="btn-primary h-8.5 shrink-0 rounded-[8px] px-3.5 text-[12.5px]"
+              >
+                {busy === "connect" ? (
+                  <Loader2 size={12} className="animate-spin" />
+                ) : (
+                  <Link2 size={13} strokeWidth={1.7} />
+                )}
+                Connect
+              </button>
+            </div>
+            <div className="mt-3 flex items-center gap-1.5 border-t hairline pt-2.5 text-[11.5px] text-[var(--text-muted)]">
+              <Lock size={11} strokeWidth={1.6} className="shrink-0" />
+              <span>
+                Pure-local by default. Kip makes zero account requests until you
+                connect a server.
+              </span>
+            </div>
+          </form>
+
+          {notice && <NoticeBanner notice={notice} />}
+        </div>
+      ) : !signedIn ? (
         <div className="mt-4">
           <div className="inline-flex rounded-[9px] border hairline bg-[var(--bg-sidebar)] p-0.5">
             {(
@@ -668,7 +800,7 @@ export function AccountPanel() {
                         onChange={(event) =>
                           setRecoveryEmail(event.target.value)
                         }
-                        placeholder="you@songjian.li"
+                        placeholder="you@example.com"
                         className="settings-input text-[12px]"
                       />
                     </label>
@@ -724,31 +856,51 @@ export function AccountPanel() {
               </button>
 
               {showAdvanced && (
-                <div className="mt-2 grid grid-cols-2 gap-2.5 rounded-[10px] border hairline bg-[var(--bg-sidebar)] p-3">
-                  <label className="block">
-                    <span className="mb-1 block text-[11px] text-[var(--text-secondary)]">
-                      Identity server
-                    </span>
-                    <input
-                      type="url"
-                      value={serverUrl}
-                      onChange={(event) => setServerUrl(event.target.value)}
-                      placeholder={DEFAULT_SERVER_URL}
-                      className="settings-input font-mono text-[11.5px]"
-                    />
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-[11px] text-[var(--text-secondary)]">
-                      Device name
-                    </span>
-                    <input
-                      type="text"
-                      value={deviceName}
-                      onChange={(event) => setDeviceName(event.target.value)}
-                      placeholder="MacBook Pro"
-                      className="settings-input text-[12px]"
-                    />
-                  </label>
+                <div className="mt-2 space-y-2.5 rounded-[10px] border hairline bg-[var(--bg-sidebar)] p-3">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                        Identity server
+                      </span>
+                      <input
+                        type="url"
+                        value={serverUrl}
+                        onChange={(event) => setServerUrl(event.target.value)}
+                        placeholder={
+                          DEFAULT_SERVER_URL || "https://id.example.com"
+                        }
+                        className="settings-input font-mono text-[11.5px]"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                        Device name
+                      </span>
+                      <input
+                        type="text"
+                        value={deviceName}
+                        onChange={(event) => setDeviceName(event.target.value)}
+                        placeholder="MacBook Pro"
+                        className="settings-input text-[12px]"
+                      />
+                    </label>
+                  </div>
+                  {canDisconnectServer && (
+                    <div className="flex items-center justify-between border-t hairline pt-2">
+                      <span className="text-[11px] text-[var(--text-muted)]">
+                        Remove server URL and hide Account UI.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void handleDisconnectServer()}
+                        className="btn-ghost h-7 rounded-[7px] px-2 text-[11.5px] hover:text-[var(--status-err)]"
+                      >
+                        <Unlink size={11} strokeWidth={1.6} />
+                        Disconnect server
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

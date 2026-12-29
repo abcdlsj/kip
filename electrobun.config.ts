@@ -1,6 +1,8 @@
 import type { ElectrobunConfig } from "electrobun";
+import { resolveAccountBuildDefines } from "./scripts/account-build-config";
 
 const macUsesCef = process.platform === "darwin";
+const accountDefines = resolveAccountBuildDefines();
 
 const config: ElectrobunConfig = {
   app: {
@@ -8,6 +10,7 @@ const config: ElectrobunConfig = {
     identifier: "ai.kip.desktop",
     version: "0.3.1",
     description: "A quiet desktop assistant built with Electrobun and Pi",
+    urlSchemes: ["kip"],
   },
   scripts: {
     // Two passes in one hook: our own rcedit run (Electrobun's icon embedding
@@ -19,6 +22,7 @@ const config: ElectrobunConfig = {
   build: {
     bun: {
       entrypoint: "src/bun/index.ts",
+      define: accountDefines,
     },
     copy: {
       "dist/index.html": "views/mainview/index.html",

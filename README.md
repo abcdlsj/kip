@@ -295,6 +295,26 @@ by design.
 The same panel exports a single thread as Markdown, a full JSON backup, and can import
 that backup on another machine.
 
+### Optional self-hosted account sync
+
+Kip ships pure-local by default — no hosted account is bundled, and the **Account** tab
+stays hidden with zero background network or keychain activity until you opt in.
+
+If you run your own compatible account server (Passkey / QR Device Code + end-to-end
+encrypted config sync for providers, MCP servers, plugins, skills, and preferences), you
+can connect any public Kip release in three ways:
+
+1. **One-click deep link** — open `kip://account/connect?server=https://your-id.example.com`
+   (or click **Connect Kip** from your server's web console).
+2. **In-app** — run **Connect Account Server** from the Command Palette (`Cmd/Ctrl+K`),
+   or click **Connect server…** at the bottom of **Settings → Sync**.
+3. **Build-time default (optional)** — pass `ACCOUNT_URL=https://your-id.example.com`
+   (or `KIP_ACCOUNT_URL`, or put the URL in `~/.config/account/url` for local builds;
+   ignored in `CI`) before `bun run build`.
+
+To return to pure-local mode, sign out and choose **Disconnect server** under
+**Settings → Account → Sync server & device**.
+
 ## Updates
 
 Kip checks GitHub Releases for newer stable builds eight seconds after launch and every

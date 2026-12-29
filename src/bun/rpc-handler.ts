@@ -85,6 +85,7 @@ export interface RpcDeps {
   pluginWindows: PluginWindows;
   accountSync: AccountSyncService;
   windowRef: { current: BrowserWindow | null };
+  takePendingNavigation?: () => { tab: "account" } | null;
 }
 
 export function createKipRpc(deps: RpcDeps) {
@@ -522,6 +523,10 @@ export function createKipRpc(deps: RpcDeps) {
           deps.accountSync.getStatus({
             refreshRemote: Boolean(input?.refreshRemote),
           }),
+        connectAccountServer: ({ serverUrl }) =>
+          deps.accountSync.connectServer(serverUrl),
+        disconnectAccountServer: () => deps.accountSync.disconnectServer(),
+        takePendingNavigation: () => deps.takePendingNavigation?.() ?? null,
         startBrowserSignIn: (input) =>
           deps.accountSync.startBrowserSignIn(input ?? undefined),
         cancelAccountSignIn: () => {

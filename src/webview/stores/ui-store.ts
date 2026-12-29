@@ -12,6 +12,7 @@ import type {
 } from "../../shared/types";
 import { request } from "../rpc-client";
 import { applyTheme, watchSystemTheme } from "../lib/theme";
+import { ACCOUNT_FEATURE_ENABLED } from "../../shared/build-config";
 
 type SettingsTab =
   | "account"
@@ -71,6 +72,19 @@ let systemListenerAttached = false;
 
 export const NEW_THREAD_DRAFT = "__new__";
 
+/**
+ * Account UI stays completely hidden in public builds until either:
+ * - compiled with `ACCOUNT_URL`, or
+ * - activated at runtime via `kip://account/connect` / in-app server setup.
+ */
+export function isAccountActivated(account: AccountStatus | null): boolean {
+  return Boolean(
+    ACCOUNT_FEATURE_ENABLED ||
+      account?.signedIn ||
+      (account?.serverUrl && account.serverUrl.trim().length > 0),
+  );
+}
+
 export const useUiStore = create<UiState>((set, get) => ({
   settings: null,
   providers: [],
@@ -118,6 +132,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     const providers = await request("listProviders", undefined);
     set({ providers });
     // The first check may finish before the view exists; ask once on boot.
+    // `getAccountStatus` skips OS keychain & network when unconfigured.
     const [update, account] = await Promise.all([
       request("updaterGetStatus", undefined),
       request("getAccountStatus", { refreshRemote: false }).catch(() => null),
@@ -182,7 +197,12 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
 
   openSettings: (tab) => {
-    set({ settingsOpen: true, settingsTab: tab ?? get().settingsTab });
+    const requested = tab ?? get().settingsTab;
+    const nextTab =
+      !tab && requested === "account" && !isAccountActivated(get().account)
+        ? "providers"
+        : requested;
+    set({ settingsOpen: true, settingsTab: nextTab });
     void get().refreshProviders();
   },
 

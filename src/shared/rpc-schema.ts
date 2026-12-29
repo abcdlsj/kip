@@ -279,10 +279,22 @@ export interface KipRPCSchema {
         response: CuePresetStatus;
       };
 
-      /** Account & end-to-end encrypted cross-device configuration sync (Songjian ID). */
+      /** Account & end-to-end encrypted cross-device configuration sync. */
       getAccountStatus: {
         params: { refreshRemote?: boolean } | void;
         response: AccountStatus;
+      };
+      connectAccountServer: {
+        params: { serverUrl: string };
+        response: AccountStatus;
+      };
+      disconnectAccountServer: {
+        params: void;
+        response: AccountStatus;
+      };
+      takePendingNavigation: {
+        params: void;
+        response: { tab: "account" } | null;
       };
       startBrowserSignIn: {
         params: {
@@ -350,6 +362,8 @@ export interface KipRPCSchema {
       accountStatus: AccountStatus;
       /** Pushed when remote account config has been applied locally. */
       configSynced: { revision: number; syncedAt: number };
+      /** Pushed when a deep link asks the view to open a specific Settings tab. */
+      openSettings: { tab: "account" };
       /** Sent when the user clicks the notch indicator. */
       focusThread: { threadId: string };
       /** Window chrome state for the in-app buttons on Windows and Linux. */

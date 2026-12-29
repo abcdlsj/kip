@@ -19,7 +19,7 @@ import { SIDEBAR_WIDTH } from "../../../shared/constants";
 import { compactHomePath, groupThreads } from "../../lib/format";
 import { modShortcut } from "../../lib/platform";
 import { useChatStore } from "../../stores/chat-store";
-import { useUiStore } from "../../stores/ui-store";
+import { isAccountActivated, useUiStore } from "../../stores/ui-store";
 import { useWorkspaceStore } from "../../stores/workspace-store";
 import { UpdatePill } from "./UpdatePill";
 
@@ -405,33 +405,35 @@ export function Sidebar() {
                 <Settings size={14} strokeWidth={1.5} className="shrink-0" />
                 Settings
               </button>
-              <button
-                type="button"
-                onClick={() => openSettings("account")}
-                aria-label={
-                  account?.signedIn && account.email
-                    ? `Account (${account.email})`
-                    : "Sign in to sync config"
-                }
-                title={
-                  account?.signedIn && account.email
-                    ? `Signed in as ${account.email}`
-                    : "Sign in to sync config"
-                }
-                className={`btn-icon h-8 w-8 shrink-0 rounded-[8px] ${
-                  account?.signedIn
-                    ? "text-[var(--text-primary)]"
-                    : "text-[var(--text-muted)]"
-                }`}
-              >
-                {account?.signedIn && account.email ? (
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full border hairline bg-[var(--bg-elevated)] text-[10.5px] font-semibold">
-                    {(account.email[0] ?? "K").toUpperCase()}
-                  </span>
-                ) : (
-                  <User size={14} strokeWidth={1.5} />
-                )}
-              </button>
+              {isAccountActivated(account) && (
+                <button
+                  type="button"
+                  onClick={() => openSettings("account")}
+                  aria-label={
+                    account?.signedIn && account.email
+                      ? `Account (${account.email})`
+                      : "Sign in to sync config"
+                  }
+                  title={
+                    account?.signedIn && account.email
+                      ? `Signed in as ${account.email}`
+                      : "Sign in to sync config"
+                  }
+                  className={`btn-icon h-8 w-8 shrink-0 rounded-[8px] ${
+                    account?.signedIn
+                      ? "text-[var(--text-primary)]"
+                      : "text-[var(--text-muted)]"
+                  }`}
+                >
+                  {account?.signedIn && account.email ? (
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full border hairline bg-[var(--bg-elevated)] text-[10.5px] font-semibold">
+                      {(account.email[0] ?? "K").toUpperCase()}
+                    </span>
+                  ) : (
+                    <User size={14} strokeWidth={1.5} />
+                  )}
+                </button>
+              )}
               <UpdatePill />
             </div>
           </div>

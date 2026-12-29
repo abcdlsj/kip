@@ -1,6 +1,6 @@
 /**
  * Account authentication and end-to-end encrypted cross-device configuration sync
- * powered by Songjian ID (`https://id.songjian.li`, Protocol v1).
+ * (Account Protocol v1).
  *
  * Syncs Kip configuration per account:
  * - Preferences (`theme`, `approvalPolicy`, default model/thinking, sidebar/TUI)
@@ -12,7 +12,7 @@
  * Authentication & E2EE model (Passwordless-first):
  * - Primary: Passkey Browser PKCE SSO (`/authorize` -> loopback callback + ephemeral ECDH MVK handoff).
  * - Cross-device: Device Code Flow (QR + 8-char code `XXXX-XXXX` + ephemeral ECDH MVK handoff).
- * - Break-glass: Recovery Key (`SJ-XXXX-...`) stored in Bitwarden Secure Note.
+ * - Break-glass: Recovery Key (`SJ-XXXX-...`) stored in a password manager.
  * - Per-app key isolation: `AppKey("kip") = HKDF-SHA256(MVK, "songjian.id.v1", "songjian.app:kip", 32)`.
  * - Config snapshots encrypted with AES-256-GCM + AAD `config:v1:kip:default:<revision>`.
  * - Local access token, rotating refresh token, and MVK are stored in the OS keychain (`keychain.ts`).
@@ -46,11 +46,11 @@ import type {
   ThinkingLevel,
 } from "../../shared/types";
 import { loadMcpConfigs, saveMcpConfigs } from "../mcp/config";
+import { DEFAULT_ACCOUNT_SERVER_URL } from "../../shared/build-config";
 import { DEFAULT_SETTINGS, getDataDir, type KipDatabase } from "../storage/db";
 import { deleteApiKey, getApiKey, setApiKey } from "../storage/keychain";
 
-export const DEFAULT_ACCOUNT_SERVER_URL = "https://id.songjian.li";
-const LEGACY_KIP_SYNC_URL = "https://kip-sync.songjian.li";
+export { DEFAULT_ACCOUNT_SERVER_URL };
 const APP_ID = "kip";
 const CONFIG_NAMESPACE = "default";
 
@@ -115,6 +115,8 @@ export interface AccountSyncHooks {
 export interface AccountSyncOptions {
   database: KipDatabase;
   dataDir?: string;
+  enabled?: boolean;
+  defaultServerUrl?: string;
   secretStore?: SecretStore;
   fetchImpl?: typeof fetch;
   openExternal?: (url: string) => boolean | void;
@@ -726,6 +728,16 @@ export function mergeConfigPayloads(
   };
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower === "localhost" ||
+    lower === "127.0.0.1" ||
+    lower === "::1" ||
+    lower === "[::1]"
+  );
+}
+
 export function normalizeServerUrl(raw?: string): string {
   const trimmed = (raw ?? "").trim();
   const value = trimmed || DEFAULT_ACCOUNT_SERVER_URL;
@@ -735,10 +747,15 @@ export function normalizeServerUrl(raw?: string): string {
   } catch {
     throw new Error("Please enter a valid sync server URL.");
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new Error("Sync server URL must use https:// or http://.");
+  if (parsed.username || parsed.password) {
+    throw new Error("Sync server URL must not contain credentials.");
   }
-  return parsed.toString().replace(/\/+$/, "");
+  if (parsed.protocol !== "https:") {
+    if (parsed.protocol !== "http:" || !isLoopbackHost(parsed.hostname)) {
+      throw new Error("Sync server URL must use https:// (or http:// for localhost).");
+    }
+  }
+  return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
 }
 
 function defaultDeviceName(): string {
@@ -785,6 +802,8 @@ function defaultOpenExternal(url: string): boolean {
 export class AccountSyncService {
   private readonly database: KipDatabase;
   private readonly dataDir?: string;
+  private readonly enabled: boolean;
+  private readonly defaultServerUrl: string;
   private readonly secrets: SecretStore;
   private readonly fetchImpl: typeof fetch;
   private readonly openExternal: (url: string) => boolean | void;
@@ -806,6 +825,9 @@ export class AccountSyncService {
   constructor(options: AccountSyncOptions) {
     this.database = options.database;
     this.dataDir = options.dataDir;
+    this.enabled = options.enabled ?? true;
+    this.defaultServerUrl =
+      options.defaultServerUrl ?? DEFAULT_ACCOUNT_SERVER_URL;
     this.secrets = options.secretStore ?? defaultSecretStore;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.openExternal = options.openExternal ?? defaultOpenExternal;
@@ -815,6 +837,14 @@ export class AccountSyncService {
     this.hooks = options.hooks ?? {};
   }
 
+  private assertEnabled(): void {
+    if (!this.enabled) {
+      throw new Error(
+        "Account sync is disabled in this build. Rebuild with ACCOUNT_URL set to enable it.",
+      );
+    }
+  }
+
   private resolvedDataDir(): string {
     return this.dataDir ?? getDataDir();
   }
@@ -822,12 +852,22 @@ export class AccountSyncService {
   private getServerUrl(): string {
     const stored = this.database.getSetting<string>(
       SETTING_SERVER_URL,
-      DEFAULT_ACCOUNT_SERVER_URL,
+      this.defaultServerUrl,
     );
-    if (!stored || stored === LEGACY_KIP_SYNC_URL) {
-      return DEFAULT_ACCOUNT_SERVER_URL;
-    }
-    return stored;
+    return stored || this.defaultServerUrl;
+  }
+
+  /**
+   * True when account sync has been activated either at build time (`ACCOUNT_URL`)
+   * or at runtime (server URL saved or active session). When false, Kip performs
+   * zero OS keychain reads, background timers, or network calls.
+   */
+  isActivated(): boolean {
+    if (!this.enabled) return false;
+    return Boolean(
+      this.getServerUrl() ||
+        this.database.getSetting<string | null>(SETTING_USER_ID, null),
+    );
   }
 
   private getDeviceId(): string {
@@ -1017,6 +1057,9 @@ export class AccountSyncService {
   async getStatus(
     options: { refreshRemote?: boolean } = {},
   ): Promise<AccountStatus> {
+    if (!this.isActivated()) {
+      return this.buildStatusObject(false, false, null, null, null, null);
+    }
     const tokens = await this.getSessionTokens();
     const email = this.database.getSetting<string | null>(SETTING_EMAIL, null);
     const displayName = this.database.getSetting<string | null>(
@@ -1062,7 +1105,7 @@ export class AccountSyncService {
           return this.buildStatusObject(false, false, null, null, null, null);
         }
         this.lastError =
-          error instanceof Error ? error.message : "Failed to reach Songjian ID.";
+          error instanceof Error ? error.message : "Failed to reach account server.";
       }
     }
 
@@ -1109,8 +1152,42 @@ export class AccountSyncService {
     };
   }
 
-  /** Opens the Songjian ID web console (Passkeys, invites, connected apps). */
+  /** Saves a self-hosted server URL and activates the account UI at runtime. */
+  async connectServer(serverUrl: string): Promise<AccountStatus> {
+    this.assertEnabled();
+    const normalized = normalizeServerUrl(serverUrl);
+    this.database.setSetting(SETTING_SERVER_URL, normalized);
+    this.lastError = null;
+    const status = await this.getStatus({ refreshRemote: false });
+    this.hooks.onStatusChange?.(status);
+    return status;
+  }
+
+  /** Signs out (if needed) and clears the saved server URL, hiding runtime account UI. */
+  async disconnectServer(): Promise<AccountStatus> {
+    this.cancelScheduledSync();
+    this.cancelBrowserSignIn();
+    if (this.isActivated()) {
+      try {
+        const tokens = await this.getSessionTokens();
+        if (tokens) {
+          await this.authedRequest("POST", "/v1/auth/logout", {});
+        }
+      } catch {
+        // Always disconnect locally even if the network is unreachable.
+      }
+      await this.clearLocalSession();
+    }
+    this.database.deleteSetting(SETTING_SERVER_URL);
+    this.lastError = null;
+    const status = await this.getStatus({ refreshRemote: false });
+    this.hooks.onStatusChange?.(status);
+    return status;
+  }
+
+  /** Opens the account web console (Passkeys, invites, connected apps). */
   openConsole(serverUrl?: string): { opened: boolean } {
+    this.assertEnabled();
     const target = normalizeServerUrl(serverUrl ?? this.getServerUrl());
     const ok = this.openExternal(target);
     return { opened: ok !== false };
@@ -1124,14 +1201,15 @@ export class AccountSyncService {
   }
 
   /**
-   * Primary passwordless sign-in: opens `https://id.songjian.li/authorize` in the
-   * user's default browser (with Passkey + Bitwarden), listens on an ephemeral
-   * loopback port, exchanges the PKCE code, and unseals MVK via ephemeral ECDH P-256.
+   * Primary passwordless sign-in: opens `<serverUrl>/authorize` in the user's
+   * default browser (with Passkey support), listens on an ephemeral loopback
+   * port, exchanges the PKCE code, and unseals MVK via ephemeral ECDH P-256.
    */
   async startBrowserSignIn(input?: {
     serverUrl?: string;
     deviceName?: string;
   }): Promise<AccountStatus> {
+    this.assertEnabled();
     this.cancelBrowserSignIn();
 
     const serverUrl = normalizeServerUrl(input?.serverUrl ?? this.getServerUrl());
@@ -1195,7 +1273,7 @@ export class AccountSyncService {
         resolveCallback({ code });
         return renderLoopbackHtml(
           "Signed in to Kip",
-          "Songjian ID connected. You can close this tab and return to Kip.",
+          "Account connected. You can close this tab and return to Kip.",
           true,
         );
       },
@@ -1275,6 +1353,7 @@ export class AccountSyncService {
     serverUrl?: string;
     deviceName?: string;
   }): Promise<DeviceSignInChallenge> {
+    this.assertEnabled();
     const serverUrl = normalizeServerUrl(input?.serverUrl ?? this.getServerUrl());
     const deviceName = (input?.deviceName ?? "").trim() || this.getDeviceName();
     this.database.setSetting(SETTING_SERVER_URL, serverUrl);
@@ -1320,6 +1399,7 @@ export class AccountSyncService {
 
   /** Polls an active Device Code Flow and completes sign-in + ECDH MVK handoff once approved. */
   async pollDeviceSignIn(deviceCode: string): Promise<DeviceSignInPollResult> {
+    this.assertEnabled();
     const pending = this.pendingDeviceFlows.get(deviceCode);
     if (!pending) {
       return { status: "expired" };
@@ -1375,6 +1455,7 @@ export class AccountSyncService {
     serverUrl?: string;
     deviceName?: string;
   }): Promise<AccountStatus> {
+    this.assertEnabled();
     const serverUrl = normalizeServerUrl(input.serverUrl ?? this.getServerUrl());
     const email = input.email.trim().toLowerCase();
     const deviceName = (input.deviceName ?? "").trim() || this.getDeviceName();
@@ -1423,6 +1504,7 @@ export class AccountSyncService {
    * without Passkey PRF (so `sealedVaultKey` wasn't transferred automatically).
    */
   async unlockVault(recoveryKey: string): Promise<AccountStatus> {
+    this.assertEnabled();
     const secret = parseRecoveryKey(recoveryKey);
     const wrapsResp = await this.authedRequest<{ vaultWraps: VaultWrapDto[] }>(
       "GET",
@@ -1525,6 +1607,7 @@ export class AccountSyncService {
   }
 
   async revokeSession(sessionId: string): Promise<AccountStatus> {
+    this.assertEnabled();
     const tokens = await this.getSessionTokens();
     if (!tokens) throw new Error("You are not signed in.");
     const currentSessionId = this.database.getSetting<string | null>(
@@ -1554,6 +1637,7 @@ export class AccountSyncService {
       | { type: "skillsDisabled" }
       | { type: "userSkill"; slug: string; deleted?: boolean },
   ): void {
+    if (!this.isActivated()) return;
     const now = this.nowFn();
     const meta = this.readMeta();
     switch (kind.type) {
@@ -1599,7 +1683,7 @@ export class AccountSyncService {
   }
 
   scheduleAutoSync(): void {
-    if (this.disposed) return;
+    if (!this.enabled || this.disposed) return;
     if (!this.getAutoSync()) return;
     if (!this.database.getSetting<string | null>(SETTING_EMAIL, null)) return;
     if (this.debounceTimer) clearTimeout(this.debounceTimer);
@@ -1620,7 +1704,7 @@ export class AccountSyncService {
 
   /** Best-effort startup sync when signed in and auto-sync is enabled. */
   startBackgroundSync(): void {
-    if (this.disposed || !this.getAutoSync()) return;
+    if (!this.isActivated() || this.disposed || !this.getAutoSync()) return;
     if (!this.database.getSetting<string | null>(SETTING_EMAIL, null)) return;
     void this.syncNow().catch(() => {});
   }
@@ -1633,6 +1717,7 @@ export class AccountSyncService {
   }
 
   async syncNow(): Promise<AccountSyncResult> {
+    this.assertEnabled();
     if (this.inFlightSync) return this.inFlightSync;
     const promise = this.runSync().finally(() => {
       if (this.inFlightSync === promise) this.inFlightSync = null;
@@ -2199,7 +2284,7 @@ function isUnauthorizedError(error: unknown): boolean {
 }
 
 async function throwResponseError(response: Response): Promise<never> {
-  let message = `Songjian ID error (${response.status}).`;
+  let message = `Account server error (${response.status}).`;
   try {
     const data = (await response.json()) as { message?: string; error?: string };
     if (typeof data?.message === "string" && data.message.trim()) {

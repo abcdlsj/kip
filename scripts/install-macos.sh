@@ -35,6 +35,7 @@ resolve_sign_identity() {
 SIGN_ID="$(resolve_sign_identity "${KIP_SIGN_IDENTITY:-}")"
 
 cd "$ROOT_DIR"
+bun -e 'import { resolveAccountBuildConfig } from "./scripts/account-build-config"; const c = resolveAccountBuildConfig(); console.log(c.enabled ? `Account sync: enabled (${c.serverUrl} via ${c.source})` : "Account sync: disabled (open-source build)");'
 bun install --frozen-lockfile
 bun run build
 

@@ -13,6 +13,7 @@ import {
   Settings,
   Sidebar,
   Sun,
+  User,
 } from "lucide-react";
 import type { ThemeMode } from "../../../shared/types";
 import { checkForUpdatesNow } from "../../lib/auto-update";
@@ -20,7 +21,7 @@ import { compactHomePath } from "../../lib/format";
 import { modShortcut } from "../../lib/platform";
 import { request } from "../../rpc-client";
 import { useChatStore } from "../../stores/chat-store";
-import { useUiStore } from "../../stores/ui-store";
+import { isAccountActivated, useUiStore } from "../../stores/ui-store";
 import { useWorkspaceStore } from "../../stores/workspace-store";
 
 interface Command {
@@ -37,6 +38,8 @@ export function CommandPalette() {
   const open = useUiStore((state) => state.commandOpen);
   const setOpen = useUiStore((state) => state.setCommandOpen);
   const openSettings = useUiStore((state) => state.openSettings);
+  const account = useUiStore((state) => state.account);
+  const accountActivated = isAccountActivated(account);
   const setTheme = useUiStore((state) => state.setTheme);
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
   const workspaces = useWorkspaceStore((state) => state.workspaces);
@@ -114,6 +117,16 @@ export function CommandPalette() {
           void request("triggerSync", undefined).catch(() => undefined),
       },
       {
+        id: "account-server",
+        label: accountActivated
+          ? "Account & Config Sync"
+          : "Connect Account Server",
+        hint: accountActivated ? undefined : "Self-hosted",
+        group: "Actions",
+        icon: User,
+        run: () => openSettings("account"),
+      },
+      {
         id: "check-updates",
         label: "Check for Updates",
         group: "Actions",
@@ -160,6 +173,7 @@ export function CommandPalette() {
     }
     return list;
   }, [
+    accountActivated,
     activeThreadId,
     loadTurns,
     newThread,
