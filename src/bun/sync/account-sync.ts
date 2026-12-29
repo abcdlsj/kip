@@ -553,16 +553,22 @@ export async function decryptJsonPayload<T>(
 }
 
 function renderLoopbackHtml(title: string, message: string, ok: boolean): Response {
-  const dot = ok ? "#16a34a" : "#dc2626";
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Kip</title><style>
-    :root{color-scheme:light dark}
-    body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;background:#f7f7f5;color:#111}
-    @media(prefers-color-scheme:dark){body{background:#111;color:#f5f5f5}.card{background:#1a1a1a;border-color:#2a2a2a}}
-    .card{max-width:380px;padding:28px 32px;border-radius:16px;background:#fff;border:1px solid #e5e5e3;text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.05)}
-    .dot{width:10px;height:10px;border-radius:999px;background:${dot};display:inline-block;margin-bottom:14px}
-    h1{margin:0 0 8px;font-size:18px;font-weight:600}
-    p{margin:0;font-size:13.5px;line-height:1.55;opacity:.75}
-  </style></head><body><div class="card"><span class="dot"></span><h1>${title}</h1><p>${message}</p></div></body></html>`;
+  const iconSvg = ok
+    ? `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><g><g><path d="M3 12A9 9 0 1 1 21 12A9 9 0 1 1 3 12Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></g><g><path d="M7.652 12.385L10.705 15.438L16.348 9.24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></g></g></svg>`
+    : `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><g><g><path d="M3 12A9 9 0 1 1 21 12A9 9 0 1 1 3 12Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></g><g><path d="M12 6.5L12 12.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></g><g><path d="M10.4 16.75A1.6 1.6 0 1 1 13.6 16.75A1.6 1.6 0 1 1 10.4 16.75Z" fill="currentColor"/></g></g></svg>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Kip</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root{color-scheme:light dark;--bg:#fafafa;--surface:#fff;--border:#e4e4e7;--text:#09090b;--muted:#71717a;--tone:${ok ? "#15803d" : "#b91c1c"};--tone-bg:${ok ? "#f0fdf4" : "#fef2f2"};--tone-border:${ok ? "#bbf7d0" : "#fecaca"}}
+    @media(prefers-color-scheme:dark){:root{--bg:#09090b;--surface:#111113;--border:#232326;--text:#fafafa;--muted:#a1a1aa;--tone:${ok ? "#4ade80" : "#f87171"};--tone-bg:${ok ? "rgba(74,222,128,.08)" : "rgba(248,113,113,.08)"};--tone-border:${ok ? "rgba(74,222,128,.22)" : "rgba(248,113,113,.22)"}}}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px;font-family:"Geist",-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;letter-spacing:-0.006em}
+    .card{width:100%;max-width:340px;padding:24px;border-radius:12px;background:var(--surface);border:1px solid var(--border);text-align:center}
+    .badge{width:38px;height:38px;margin:0 auto 14px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;color:var(--tone);background:var(--tone-bg);border:1px solid var(--tone-border)}
+    h1{margin:0 0 6px;font-size:16px;font-weight:600;letter-spacing:-0.02em}
+    p{margin:0;font-size:13px;line-height:1.5;color:var(--muted)}
+  </style></head><body><div class="card"><div class="badge">${iconSvg}</div><h1>${title}</h1><p>${message}</p></div></body></html>`;
   return new Response(html, {
     status: ok ? 200 : 400,
     headers: { "content-type": "text/html; charset=utf-8" },
