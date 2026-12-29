@@ -553,22 +553,18 @@ export async function decryptJsonPayload<T>(
 }
 
 function renderLoopbackHtml(title: string, message: string, ok: boolean): Response {
-  const iconSvg = ok
-    ? `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><g><g><path d="M3 12A9 9 0 1 1 21 12A9 9 0 1 1 3 12Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></g><g><path d="M7.652 12.385L10.705 15.438L16.348 9.24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></g></g></svg>`
-    : `<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><g><g><path d="M3 12A9 9 0 1 1 21 12A9 9 0 1 1 3 12Z" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></g><g><path d="M12 6.5L12 12.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></g><g><path d="M10.4 16.75A1.6 1.6 0 1 1 13.6 16.75A1.6 1.6 0 1 1 10.4 16.75Z" fill="currentColor"/></g></g></svg>`;
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Kip</title>
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
-    :root{color-scheme:light dark;--bg:#ffffff;--surface:#ffffff;--border:#e4e4e7;--text:#18181b;--muted:#71717a;--icon-bg:#f4f4f5;--icon:${ok ? "#18181b" : "#b91c1c"}}
-    @media(prefers-color-scheme:dark){:root{--bg:#09090b;--surface:#111113;--border:#232326;--text:#fafafa;--muted:#a1a1aa;--icon-bg:#18181b;--icon:${ok ? "#fafafa" : "#f87171"}}}
+    :root{color-scheme:light dark;--bg:#ffffff;--surface:#ffffff;--border:#e4e4e7;--text:${ok ? "#18181b" : "#b91c1c"};--muted:#71717a}
+    @media(prefers-color-scheme:dark){:root{--bg:#09090b;--surface:#111113;--border:#232326;--text:${ok ? "#fafafa" : "#f87171"};--muted:#a1a1aa}}
     *{box-sizing:border-box}
     body{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px;font-family:"Geist",-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;letter-spacing:-0.006em}
-    .card{width:100%;max-width:340px;padding:28px 24px;border-radius:12px;background:var(--surface);border:1px solid var(--border);text-align:center}
-    .icon{width:36px;height:36px;margin:0 auto 14px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;color:var(--icon);background:var(--icon-bg)}
+    .card{width:100%;max-width:340px;padding:24px;border-radius:12px;background:var(--surface);border:1px solid var(--border);text-align:center}
     h1{margin:0 0 6px;font-size:15px;font-weight:600;letter-spacing:-0.02em}
     p{margin:0;font-size:13px;line-height:1.5;color:var(--muted)}
-  </style></head><body><div class="card"><div class="icon">${iconSvg}</div><h1>${title}</h1><p>${message}</p></div></body></html>`;
+  </style></head><body><div class="card"><h1>${title}</h1><p>${message}</p></div></body></html>`;
   return new Response(html, {
     status: ok ? 200 : 400,
     headers: { "content-type": "text/html; charset=utf-8" },
