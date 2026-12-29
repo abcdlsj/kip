@@ -560,15 +560,15 @@ function renderLoopbackHtml(title: string, message: string, ok: boolean): Respon
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
   <style>
-    :root{color-scheme:light dark;--bg:#fafafa;--surface:#fff;--border:#e4e4e7;--text:#09090b;--muted:#71717a;--tone:${ok ? "#15803d" : "#b91c1c"};--tone-bg:${ok ? "#f0fdf4" : "#fef2f2"};--tone-border:${ok ? "#bbf7d0" : "#fecaca"}}
-    @media(prefers-color-scheme:dark){:root{--bg:#09090b;--surface:#111113;--border:#232326;--text:#fafafa;--muted:#a1a1aa;--tone:${ok ? "#4ade80" : "#f87171"};--tone-bg:${ok ? "rgba(74,222,128,.08)" : "rgba(248,113,113,.08)"};--tone-border:${ok ? "rgba(74,222,128,.22)" : "rgba(248,113,113,.22)"}}}
+    :root{color-scheme:light dark;--bg:#ffffff;--surface:#ffffff;--border:#e4e4e7;--text:#18181b;--muted:#71717a;--icon-bg:#f4f4f5;--icon:${ok ? "#18181b" : "#b91c1c"}}
+    @media(prefers-color-scheme:dark){:root{--bg:#09090b;--surface:#111113;--border:#232326;--text:#fafafa;--muted:#a1a1aa;--icon-bg:#18181b;--icon:${ok ? "#fafafa" : "#f87171"}}}
     *{box-sizing:border-box}
     body{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px;font-family:"Geist",-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;letter-spacing:-0.006em}
-    .card{width:100%;max-width:340px;padding:24px;border-radius:12px;background:var(--surface);border:1px solid var(--border);text-align:center}
-    .badge{width:38px;height:38px;margin:0 auto 14px;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;color:var(--tone);background:var(--tone-bg);border:1px solid var(--tone-border)}
-    h1{margin:0 0 6px;font-size:16px;font-weight:600;letter-spacing:-0.02em}
+    .card{width:100%;max-width:340px;padding:28px 24px;border-radius:12px;background:var(--surface);border:1px solid var(--border);text-align:center}
+    .icon{width:36px;height:36px;margin:0 auto 14px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;color:var(--icon);background:var(--icon-bg)}
+    h1{margin:0 0 6px;font-size:15px;font-weight:600;letter-spacing:-0.02em}
     p{margin:0;font-size:13px;line-height:1.5;color:var(--muted)}
-  </style></head><body><div class="card"><div class="badge">${iconSvg}</div><h1>${title}</h1><p>${message}</p></div></body></html>`;
+  </style></head><body><div class="card"><div class="icon">${iconSvg}</div><h1>${title}</h1><p>${message}</p></div></body></html>`;
   return new Response(html, {
     status: ok ? 200 : 400,
     headers: { "content-type": "text/html; charset=utf-8" },
