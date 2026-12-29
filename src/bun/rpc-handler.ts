@@ -522,8 +522,21 @@ export function createKipRpc(deps: RpcDeps) {
           deps.accountSync.getStatus({
             refreshRemote: Boolean(input?.refreshRemote),
           }),
-        registerAccount: (input) => deps.accountSync.register(input),
-        loginAccount: (input) => deps.accountSync.login(input),
+        startBrowserSignIn: (input) =>
+          deps.accountSync.startBrowserSignIn(input ?? undefined),
+        cancelAccountSignIn: () => {
+          deps.accountSync.cancelBrowserSignIn();
+        },
+        startDeviceSignIn: (input) =>
+          deps.accountSync.startDeviceSignIn(input ?? undefined),
+        pollDeviceSignIn: ({ deviceCode }) =>
+          deps.accountSync.pollDeviceSignIn(deviceCode),
+        loginWithRecoveryKey: (input) =>
+          deps.accountSync.loginWithRecoveryKey(input),
+        unlockAccountVault: ({ recoveryKey }) =>
+          deps.accountSync.unlockVault(recoveryKey),
+        openAccountConsole: (input) =>
+          deps.accountSync.openConsole(input?.serverUrl),
         logoutAccount: () => deps.accountSync.logout(),
         syncAccountNow: async () => {
           const result = await deps.accountSync.syncNow();
@@ -533,8 +546,6 @@ export function createKipRpc(deps: RpcDeps) {
           return { status, result };
         },
         updateAccountOptions: (input) => deps.accountSync.updateOptions(input),
-        changeAccountPassword: (input) =>
-          deps.accountSync.changePassword(input),
         revokeAccountSession: ({ sessionId }) =>
           deps.accountSync.revokeSession(sessionId),
       },

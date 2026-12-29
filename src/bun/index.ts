@@ -162,6 +162,8 @@ const pluginWindows = new PluginWindows(
 );
 const accountSync = new AccountSyncService({
   database,
+  appVersion: localVersion,
+  openExternal: (url) => Utils.openExternal(url),
   hooks: {
     onStatusChange: (status) => {
       rpc.send.accountStatus(status);

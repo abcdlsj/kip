@@ -7,6 +7,8 @@ import type {
   AccountStatus,
   AccountSyncResult,
   AgentStreamEnvelope,
+  DeviceSignInChallenge,
+  DeviceSignInPollResult,
   ApprovalPolicy,
   ChatTurn,
   CliInstallStatus,
@@ -277,28 +279,46 @@ export interface KipRPCSchema {
         response: CuePresetStatus;
       };
 
-      /** Account & end-to-end encrypted cross-device configuration sync. */
+      /** Account & end-to-end encrypted cross-device configuration sync (Songjian ID). */
       getAccountStatus: {
         params: { refreshRemote?: boolean } | void;
         response: AccountStatus;
       };
-      registerAccount: {
+      startBrowserSignIn: {
+        params: {
+          serverUrl?: string;
+          deviceName?: string;
+        } | void;
+        response: AccountStatus;
+      };
+      cancelAccountSignIn: { params: void; response: void };
+      startDeviceSignIn: {
+        params: {
+          serverUrl?: string;
+          deviceName?: string;
+        } | void;
+        response: DeviceSignInChallenge;
+      };
+      pollDeviceSignIn: {
+        params: { deviceCode: string };
+        response: DeviceSignInPollResult;
+      };
+      loginWithRecoveryKey: {
         params: {
           email: string;
-          password: string;
+          recoveryKey: string;
           serverUrl?: string;
           deviceName?: string;
         };
         response: AccountStatus;
       };
-      loginAccount: {
-        params: {
-          email: string;
-          password: string;
-          serverUrl?: string;
-          deviceName?: string;
-        };
+      unlockAccountVault: {
+        params: { recoveryKey: string };
         response: AccountStatus;
+      };
+      openAccountConsole: {
+        params: { serverUrl?: string } | void;
+        response: { opened: boolean };
       };
       logoutAccount: { params: void; response: AccountStatus };
       syncAccountNow: {
@@ -311,14 +331,6 @@ export interface KipRPCSchema {
           deviceName?: string;
           autoSync?: boolean;
           includeSecrets?: boolean;
-        };
-        response: AccountStatus;
-      };
-      changeAccountPassword: {
-        params: {
-          currentPassword: string;
-          newPassword: string;
-          revokeOtherSessions?: boolean;
         };
         response: AccountStatus;
       };

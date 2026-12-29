@@ -571,6 +571,8 @@ export interface CuePresetStatus {
 
 export interface AccountSessionInfo {
   id: string;
+  appId?: string;
+  platform?: string;
   deviceName: string;
   createdAt: number;
   lastSeenAt: number;
@@ -585,9 +587,25 @@ export interface AccountSyncSummary {
   skills: number;
 }
 
+export interface DeviceSignInChallenge {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  qrSvg: string;
+  expiresAt: number;
+  interval: number;
+}
+
+export interface DeviceSignInPollResult {
+  status: "pending" | "approved" | "denied" | "expired";
+  account?: AccountStatus;
+}
+
 export interface AccountStatus {
   signedIn: boolean;
+  vaultUnlocked: boolean;
   email: string | null;
+  displayName: string | null;
   userId: string | null;
   sessionId: string | null;
   serverUrl: string;

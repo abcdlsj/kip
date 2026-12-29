@@ -1,19 +1,21 @@
 /**
- * Account authentication and end-to-end encrypted cross-device configuration sync.
+ * Account authentication and end-to-end encrypted cross-device configuration sync
+ * powered by Songjian ID (`https://id.songjian.li`, Protocol v1).
  *
- * Syncs Kip configuration per account via the Cloudflare Worker + D1 service:
+ * Syncs Kip configuration per account:
  * - Preferences (`theme`, `approvalPolicy`, default model/thinking, sidebar/TUI)
  * - Custom providers (and optionally their API keys, encrypted client-side)
  * - MCP servers (`~/.kip/mcp.json`)
  * - Plugin settings & enabled/accepted state (excluding machine-local `deviceId`)
  * - User skills (`disabledSkills` + `<dataDir>/skills/<slug>/SKILL.md`)
  *
- * End-to-end encryption model:
- * - Each account generates a random 256-bit Master Vault Key (MVK) on registration.
- * - The MVK is wrapped with PBKDF2-SHA256(password, kdfSalt, 100k) + AES-256-GCM
- *   before being stored on the server; changing password only re-wraps the MVK.
- * - Configuration snapshots are encrypted client-side with AES-256-GCM under MVK.
- * - Local session token and MVK are kept in the OS keychain (`keychain.ts`).
+ * Authentication & E2EE model (Passwordless-first):
+ * - Primary: Passkey Browser PKCE SSO (`/authorize` -> loopback callback + ephemeral ECDH MVK handoff).
+ * - Cross-device: Device Code Flow (QR + 8-char code `XXXX-XXXX` + ephemeral ECDH MVK handoff).
+ * - Break-glass: Recovery Key (`SJ-XXXX-...`) stored in Bitwarden Secure Note.
+ * - Per-app key isolation: `AppKey("kip") = HKDF-SHA256(MVK, "songjian.id.v1", "songjian.app:kip", 32)`.
+ * - Config snapshots encrypted with AES-256-GCM + AAD `config:v1:kip:default:<revision>`.
+ * - Local access token, rotating refresh token, and MVK are stored in the OS keychain (`keychain.ts`).
  */
 import { createHash } from "node:crypto";
 import {
@@ -35,6 +37,8 @@ import type {
   AccountSyncSummary,
   ApprovalPolicy,
   CliTuiLayout,
+  DeviceSignInChallenge,
+  DeviceSignInPollResult,
   McpServerConfig,
   ProviderModel,
   ProviderProtocol,
@@ -45,22 +49,34 @@ import { loadMcpConfigs, saveMcpConfigs } from "../mcp/config";
 import { DEFAULT_SETTINGS, getDataDir, type KipDatabase } from "../storage/db";
 import { deleteApiKey, getApiKey, setApiKey } from "../storage/keychain";
 
-export const DEFAULT_ACCOUNT_SERVER_URL = "https://kip-sync.songjian.li";
+export const DEFAULT_ACCOUNT_SERVER_URL = "https://id.songjian.li";
+const LEGACY_KIP_SYNC_URL = "https://kip-sync.songjian.li";
+const APP_ID = "kip";
+const CONFIG_NAMESPACE = "default";
 
-const PBKDF2_ITERATIONS = 100_000;
+const HKDF_APP_SALT = "songjian.id.v1";
+const HKDF_ECDH_SALT = "songjian.id.ecdh.v1";
+const HKDF_RECOVERY_SALT = "songjian.id.recovery.v1";
+
 const AUTO_SYNC_DEBOUNCE_MS = 2_500;
+const BROWSER_SIGNIN_TIMEOUT_MS = 3 * 60 * 1000;
 const MAX_CONFLICT_RETRIES = 3;
 const MAX_USER_SKILL_BYTES = 64 * 1024;
 const SKILL_SLUG_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
-const KEYCHAIN_SESSION_TOKEN = "account.session-token";
+const KEYCHAIN_ACCESS_TOKEN = "account.access-token";
+const KEYCHAIN_REFRESH_TOKEN = "account.refresh-token";
 const KEYCHAIN_VAULT_KEY = "account.vault-key";
+const LEGACY_KEYCHAIN_SESSION_TOKEN = "account.session-token";
 
 const SETTING_SERVER_URL = "account.serverUrl";
 const SETTING_EMAIL = "account.email";
+const SETTING_DISPLAY_NAME = "account.displayName";
 const SETTING_USER_ID = "account.userId";
 const SETTING_SESSION_ID = "account.sessionId";
+const SETTING_DEVICE_ID = "account.deviceId";
 const SETTING_DEVICE_NAME = "account.deviceName";
+const SETTING_ACCESS_EXPIRES_AT = "account.accessTokenExpiresAt";
 const SETTING_AUTO_SYNC = "account.autoSync";
 const SETTING_INCLUDE_SECRETS = "account.includeSecrets";
 const SETTING_REVISION = "account.revision";
@@ -101,6 +117,8 @@ export interface AccountSyncOptions {
   dataDir?: string;
   secretStore?: SecretStore;
   fetchImpl?: typeof fetch;
+  openExternal?: (url: string) => boolean | void;
+  appVersion?: string;
   now?: () => number;
   debounceMs?: number;
   hooks?: AccountSyncHooks;
@@ -176,186 +194,377 @@ interface LocalSyncMeta {
 }
 
 interface RemoteSnapshot {
+  appId: string;
+  namespace: string;
   revision: number;
   ciphertext: string;
   iv: string;
-  sha256: string;
+  contentHash: string;
+  summary: Record<string, unknown>;
   sizeBytes: number;
   updatedAt: number;
   updatedByDevice: string;
 }
 
-interface AuthResponse {
-  token: string;
-  sessionId: string;
-  user: { id: string; email: string; createdAt: number };
-  vault: { kdfSalt: string; wrappedVaultKey: string };
-  configRevision: number;
-  configUpdatedAt: number | null;
+interface SealedVaultKeyEnvelope {
+  v: 1;
+  epk: string;
+  iv: string;
+  ct: string;
+}
+
+interface VaultWrapDto {
+  id: string;
+  kind: string;
+  refId: string;
+  wrappedMvk: string;
+  kdfParams: Record<string, unknown>;
+  updatedAt: number;
+}
+
+interface UserDto {
+  id: string;
+  email: string;
+  displayName: string;
+  isOwner: boolean;
+  plan: string;
+  prfSalt: string;
+  createdAt: number;
+}
+
+interface SessionDto {
+  id: string;
+  appId: string;
+  deviceId: string;
+  deviceName: string;
+  platform: string;
+  appVersion: string;
+  createdAt?: number;
+  lastSeenAt: number;
+  isCurrent?: boolean;
+}
+
+interface TokenAuthResponse {
+  accessToken: string;
+  accessTokenExpiresAt: number;
+  refreshToken: string;
+  user: UserDto;
+  session: SessionDto;
+  sealedVaultKey?: SealedVaultKeyEnvelope | null;
+  vaultWraps?: VaultWrapDto[];
 }
 
 interface MeResponse {
-  user: { id: string; email: string; createdAt: number };
-  vault: { kdfSalt: string; wrappedVaultKey: string };
-  config: {
+  user: UserDto;
+  currentSessionId: string;
+  currentAppId: string;
+  sessions: SessionDto[];
+  apps: Array<{
+    appId: string;
+    namespace: string;
     revision: number;
+    sizeBytes: number;
+    summary: Record<string, unknown>;
     updatedAt: number;
     updatedByDevice: string;
-    sizeBytes: number;
-  } | null;
-  sessions: AccountSessionInfo[];
+  }>;
+  vaultWraps: VaultWrapDto[];
 }
 
 interface GetConfigResponse {
   revision: number;
   unchanged: boolean;
   updatedAt?: number;
-  updatedByDevice?: string;
   snapshot: RemoteSnapshot | null;
 }
 
 interface PutConfigResponse {
+  ok: boolean;
   revision: number;
+  unchanged: boolean;
   updatedAt: number;
-  sha256: string;
-  updatedByDevice: string;
+}
+
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+function toBytes(str: string): Uint8Array<ArrayBuffer> {
+  const encoded = TEXT_ENCODER.encode(str);
+  const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
+  out.set(encoded);
+  return out;
+}
+
+function copyBytes(input: Uint8Array): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(new ArrayBuffer(input.byteLength));
+  out.set(input);
+  return out;
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("base64url");
 }
 
-function base64UrlToBytes(input: string): Uint8Array {
-  return new Uint8Array(Buffer.from(input, "base64url"));
+function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
+  return copyBytes(new Uint8Array(Buffer.from(input, "base64url")));
 }
 
-export function generateVaultKey(): Uint8Array {
-  return crypto.getRandomValues(new Uint8Array(32));
+function normalizeUserCode(code: string): string {
+  return code.toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-async function deriveKeyEncryptionKey(
-  password: string,
-  salt: Uint8Array,
-): Promise<CryptoKey> {
-  const keyMaterial = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(password),
-    "PBKDF2",
-    false,
-    ["deriveKey"],
-  );
-  return crypto.subtle.deriveKey(
-    {
-      name: "PBKDF2",
-      hash: "SHA-256",
-      salt: salt as BufferSource,
-      iterations: PBKDF2_ITERATIONS,
-    },
-    keyMaterial,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"],
-  );
+export function generateVaultKey(): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(new ArrayBuffer(32));
+  crypto.getRandomValues(out);
+  return out;
 }
 
-export async function wrapVaultKey(
-  vaultKey: Uint8Array,
-  password: string,
-): Promise<{ kdfSalt: string; wrappedVaultKey: string }> {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const kek = await deriveKeyEncryptionKey(password, salt);
-  const encrypted = new Uint8Array(
-    await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv: iv as BufferSource },
-      kek,
-      vaultKey as BufferSource,
-    ),
-  );
-  return {
-    kdfSalt: bytesToBase64Url(salt),
-    wrappedVaultKey: `v1:${bytesToBase64Url(iv)}:${bytesToBase64Url(encrypted)}`,
-  };
-}
-
-export async function unwrapVaultKey(
-  wrappedVaultKey: string,
-  password: string,
-  kdfSalt: string,
-): Promise<Uint8Array> {
-  const parts = wrappedVaultKey.split(":");
-  const ivPart = parts[1];
-  const ctPart = parts[2];
-  if (parts.length !== 3 || parts[0] !== "v1" || !ivPart || !ctPart) {
-    throw new Error("Unsupported vault key format.");
+export function parseRecoveryKey(input: string): Uint8Array<ArrayBuffer> {
+  const cleaned = input
+    .trim()
+    .toUpperCase()
+    .replace(/^SJ-?/, "")
+    .replace(/[^A-Z2-7]/g, "");
+  if (cleaned.length < 32) {
+    throw new Error("Invalid recovery key format (expected SJ-XXXX-...).");
   }
-  const iv = base64UrlToBytes(ivPart);
-  const ciphertext = base64UrlToBytes(ctPart);
-  const salt = base64UrlToBytes(kdfSalt);
-  const kek = await deriveKeyEncryptionKey(password, salt);
+  const out: number[] = [];
+  let bits = 0;
+  let value = 0;
+  for (const ch of cleaned) {
+    const idx = BASE32_ALPHABET.indexOf(ch);
+    if (idx < 0) throw new Error("Invalid character in recovery key.");
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      out.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  if (out.length !== 20) {
+    throw new Error("Recovery key length is invalid.");
+  }
+  return copyBytes(new Uint8Array(out));
+}
+
+export function formatRecoveryKey(secret: Uint8Array): string {
+  let bits = 0;
+  let value = 0;
+  let b32 = "";
+  for (const byte of secret) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      b32 += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    b32 += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  }
+  const groups = b32.match(/.{1,4}/g) ?? [];
+  return `SJ-${groups.join("-")}`;
+}
+
+async function hkdfSha256(
+  ikm: Uint8Array,
+  salt: Uint8Array,
+  info: string,
+  lengthBytes = 32,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const baseKey = await crypto.subtle.importKey(
+    "raw",
+    copyBytes(ikm),
+    "HKDF",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: copyBytes(salt), info: toBytes(info) },
+    baseKey,
+    lengthBytes * 8,
+  );
+  return new Uint8Array(bits);
+}
+
+export async function deriveAppKey(
+  mvk: Uint8Array,
+  appId = APP_ID,
+): Promise<Uint8Array<ArrayBuffer>> {
+  return hkdfSha256(mvk, toBytes(HKDF_APP_SALT), `songjian.app:${appId}`, 32);
+}
+
+export async function deriveRecoveryKeys(recoverySecret: Uint8Array): Promise<{
+  authVerifier: string;
+  wrapKey: Uint8Array<ArrayBuffer>;
+}> {
+  const authBytes = await hkdfSha256(
+    recoverySecret,
+    toBytes(HKDF_RECOVERY_SALT),
+    "songjian.id.recovery.auth.v1",
+    32,
+  );
+  const wrapKey = await hkdfSha256(
+    recoverySecret,
+    toBytes(HKDF_RECOVERY_SALT),
+    "songjian.id.recovery.wrap.v1",
+    32,
+  );
+  return { authVerifier: bytesToBase64Url(authBytes), wrapKey };
+}
+
+export async function unwrapMvkWithRecoveryKey(
+  wrappedMvk: string,
+  recoverySecret: Uint8Array,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const parts = wrappedMvk.split(":");
+  if (parts.length !== 3 || parts[0] !== "v1" || !parts[1] || !parts[2]) {
+    throw new Error("Unsupported vault wrap format.");
+  }
+  const { wrapKey } = await deriveRecoveryKeys(recoverySecret);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    wrapKey,
+    { name: "AES-GCM" },
+    false,
+    ["decrypt"],
+  );
   try {
     const raw = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: iv as BufferSource },
-      kek,
-      ciphertext as BufferSource,
+      {
+        name: "AES-GCM",
+        iv: base64UrlToBytes(parts[1]),
+        additionalData: toBytes("mvk-wrap:v1:recovery"),
+      },
+      key,
+      base64UrlToBytes(parts[2]),
     );
     const bytes = new Uint8Array(raw);
-    if (bytes.length !== 32) {
-      throw new Error("Invalid vault key length.");
-    }
+    if (bytes.length !== 32) throw new Error("Invalid MVK length.");
     return bytes;
   } catch {
-    throw new Error("Unable to unlock account encryption key.");
+    throw new Error("Recovery key could not unlock your vault.");
   }
+}
+
+export async function unsealMvkFromPeer(
+  envelope: SealedVaultKeyEnvelope,
+  myPrivateKey: CryptoKey,
+  context: string,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const senderPub = await crypto.subtle.importKey(
+    "raw",
+    base64UrlToBytes(envelope.epk),
+    { name: "ECDH", namedCurve: "P-256" },
+    false,
+    [],
+  );
+  const shared = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "ECDH", public: senderPub },
+      myPrivateKey,
+      256,
+    ),
+  );
+  const wrapKey = await hkdfSha256(
+    shared,
+    toBytes(HKDF_ECDH_SALT),
+    `songjian.id.handoff.v1:${context}`,
+    32,
+  );
+  const aesKey = await crypto.subtle.importKey(
+    "raw",
+    wrapKey,
+    { name: "AES-GCM" },
+    false,
+    ["decrypt"],
+  );
+  const raw = await crypto.subtle.decrypt(
+    {
+      name: "AES-GCM",
+      iv: base64UrlToBytes(envelope.iv),
+      additionalData: toBytes(`handoff:v1:${context}`),
+    },
+    aesKey,
+    base64UrlToBytes(envelope.ct),
+  );
+  const bytes = new Uint8Array(raw);
+  if (bytes.length !== 32) throw new Error("Unsealed MVK has invalid length.");
+  return bytes;
 }
 
 export async function encryptJsonPayload(
-  vaultKey: Uint8Array,
+  mvk: Uint8Array,
   payload: unknown,
-): Promise<{ ciphertext: string; iv: string; sha256: string }> {
-  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
+  revision = 1,
+): Promise<{ ciphertext: string; iv: string; contentHash: string }> {
+  const appKey = await deriveAppKey(mvk, APP_ID);
+  const plaintext = toBytes(JSON.stringify(payload));
+  const iv = new Uint8Array(new ArrayBuffer(12));
+  crypto.getRandomValues(iv);
   const key = await crypto.subtle.importKey(
     "raw",
-    vaultKey as BufferSource,
+    appKey,
     { name: "AES-GCM" },
     false,
     ["encrypt"],
   );
+  const aad = toBytes(`config:v1:${APP_ID}:${CONFIG_NAMESPACE}:${revision}`);
   const encrypted = new Uint8Array(
     await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv: iv as BufferSource },
+      { name: "AES-GCM", iv, additionalData: aad },
       key,
       plaintext,
     ),
   );
   const ciphertext = bytesToBase64Url(encrypted);
-  const sha256 = createHash("sha256").update(ciphertext).digest("hex");
+  const contentHash = createHash("sha256").update(ciphertext).digest("hex");
   return {
     ciphertext,
     iv: bytesToBase64Url(iv),
-    sha256,
+    contentHash,
   };
 }
 
 export async function decryptJsonPayload<T>(
-  vaultKey: Uint8Array,
+  mvk: Uint8Array,
   ciphertext: string,
   iv: string,
+  revision = 1,
 ): Promise<T> {
+  const appKey = await deriveAppKey(mvk, APP_ID);
   const key = await crypto.subtle.importKey(
     "raw",
-    vaultKey as BufferSource,
+    appKey,
     { name: "AES-GCM" },
     false,
     ["decrypt"],
   );
+  const aad = toBytes(`config:v1:${APP_ID}:${CONFIG_NAMESPACE}:${revision}`);
   const decrypted = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: base64UrlToBytes(iv) as BufferSource },
+    { name: "AES-GCM", iv: base64UrlToBytes(iv), additionalData: aad },
     key,
-    base64UrlToBytes(ciphertext) as BufferSource,
+    base64UrlToBytes(ciphertext),
   );
-  return JSON.parse(new TextDecoder().decode(decrypted)) as T;
+  return JSON.parse(TEXT_DECODER.decode(decrypted)) as T;
+}
+
+function renderLoopbackHtml(title: string, message: string, ok: boolean): Response {
+  const dot = ok ? "#16a34a" : "#dc2626";
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · Kip</title><style>
+    :root{color-scheme:light dark}
+    body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;background:#f7f7f5;color:#111}
+    @media(prefers-color-scheme:dark){body{background:#111;color:#f5f5f5}.card{background:#1a1a1a;border-color:#2a2a2a}}
+    .card{max-width:380px;padding:28px 32px;border-radius:16px;background:#fff;border:1px solid #e5e5e3;text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.05)}
+    .dot{width:10px;height:10px;border-radius:999px;background:${dot};display:inline-block;margin-bottom:14px}
+    h1{margin:0 0 8px;font-size:18px;font-weight:600}
+    p{margin:0;font-size:13.5px;line-height:1.55;opacity:.75}
+  </style></head><body><div class="card"><span class="dot"></span><h1>${title}</h1><p>${message}</p></div></body></html>`;
+  return new Response(html, {
+    status: ok ? 200 : 400,
+    headers: { "content-type": "text/html; charset=utf-8" },
+  });
 }
 
 /** Deterministic JSON stringification for content-equality checks. */
@@ -540,11 +749,46 @@ function defaultDeviceName(): string {
   }
 }
 
+interface PendingDeviceFlow {
+  deviceCode: string;
+  userCode: string;
+  ecdhPrivateKey: CryptoKey;
+  expiresAt: number;
+}
+
+function detectPlatform(): string {
+  if (process.platform === "darwin") return "macos";
+  if (process.platform === "win32") return "windows";
+  return process.platform || "desktop";
+}
+
+function defaultOpenExternal(url: string): boolean {
+  try {
+    if (process.platform === "darwin") {
+      Bun.spawn(["open", url], { stdout: "ignore", stderr: "ignore" });
+      return true;
+    }
+    if (process.platform === "win32") {
+      Bun.spawn(["cmd", "/c", "start", "", url], {
+        stdout: "ignore",
+        stderr: "ignore",
+      });
+      return true;
+    }
+    Bun.spawn(["xdg-open", url], { stdout: "ignore", stderr: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class AccountSyncService {
   private readonly database: KipDatabase;
   private readonly dataDir?: string;
   private readonly secrets: SecretStore;
   private readonly fetchImpl: typeof fetch;
+  private readonly openExternal: (url: string) => boolean | void;
+  private readonly appVersion: string;
   private readonly nowFn: () => number;
   private readonly debounceMs: number;
   private readonly hooks: AccountSyncHooks;
@@ -553,7 +797,10 @@ export class AccountSyncService {
   private lastError: string | null = null;
   private cachedSessions: AccountSessionInfo[] = [];
   private inFlightSync: Promise<AccountSyncResult> | null = null;
+  private inFlightRefresh: Promise<string> | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeBrowserCancel: (() => void) | null = null;
+  private pendingDeviceFlows = new Map<string, PendingDeviceFlow>();
   private disposed = false;
 
   constructor(options: AccountSyncOptions) {
@@ -561,6 +808,8 @@ export class AccountSyncService {
     this.dataDir = options.dataDir;
     this.secrets = options.secretStore ?? defaultSecretStore;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.openExternal = options.openExternal ?? defaultOpenExternal;
+    this.appVersion = options.appVersion ?? "";
     this.nowFn = options.now ?? (() => Date.now());
     this.debounceMs = options.debounceMs ?? AUTO_SYNC_DEBOUNCE_MS;
     this.hooks = options.hooks ?? {};
@@ -571,10 +820,24 @@ export class AccountSyncService {
   }
 
   private getServerUrl(): string {
-    return this.database.getSetting<string>(
+    const stored = this.database.getSetting<string>(
       SETTING_SERVER_URL,
       DEFAULT_ACCOUNT_SERVER_URL,
     );
+    if (!stored || stored === LEGACY_KIP_SYNC_URL) {
+      return DEFAULT_ACCOUNT_SERVER_URL;
+    }
+    return stored;
+  }
+
+  private getDeviceId(): string {
+    const existing = this.database.getSetting<string>(SETTING_DEVICE_ID, "");
+    if (existing) return existing;
+    const raw = new Uint8Array(12);
+    crypto.getRandomValues(raw);
+    const created = `kip_${bytesToBase64Url(raw)}`;
+    this.database.setSetting(SETTING_DEVICE_ID, created);
+    return created;
   }
 
   private getDeviceName(): string {
@@ -618,32 +881,111 @@ export class AccountSyncService {
     this.database.setSetting(SETTING_SYNC_META, meta);
   }
 
-  private async getCredentials(): Promise<{
-    token: string;
-    vaultKey: Uint8Array;
+  private async getSessionTokens(): Promise<{
+    accessToken: string;
+    refreshToken: string;
+    vaultKey: Uint8Array | null;
   } | null> {
-    const [token, vaultKeyB64] = await Promise.all([
-      this.secrets.get(KEYCHAIN_SESSION_TOKEN),
+    const [accessToken, refreshToken, vaultKeyB64] = await Promise.all([
+      this.secrets.get(KEYCHAIN_ACCESS_TOKEN),
+      this.secrets.get(KEYCHAIN_REFRESH_TOKEN),
       this.secrets.get(KEYCHAIN_VAULT_KEY),
     ]);
-    if (!token || !vaultKeyB64) return null;
-    try {
-      const vaultKey = base64UrlToBytes(vaultKeyB64);
-      if (vaultKey.length !== 32) return null;
-      return { token, vaultKey };
-    } catch {
-      return null;
+    if (!accessToken || !refreshToken) return null;
+    let vaultKey: Uint8Array | null = null;
+    if (vaultKeyB64) {
+      try {
+        const decoded = base64UrlToBytes(vaultKeyB64);
+        if (decoded.length === 32) vaultKey = decoded;
+      } catch {
+        vaultKey = null;
+      }
     }
+    return { accessToken, refreshToken, vaultKey };
+  }
+
+  private async getValidAccessToken(forceRefresh = false): Promise<string> {
+    const tokens = await this.getSessionTokens();
+    if (!tokens) throw new ApiHttpError(401, "Not signed in.");
+
+    const expiresAt = this.database.getSetting<number>(
+      SETTING_ACCESS_EXPIRES_AT,
+      0,
+    );
+    const shouldRefresh =
+      forceRefresh || (expiresAt > 0 && expiresAt - this.nowFn() < 45_000);
+    if (!shouldRefresh) return tokens.accessToken;
+
+    if (this.inFlightRefresh) return this.inFlightRefresh;
+    const refreshPromise = (async () => {
+      const resp = await this.apiRequest<{
+        accessToken: string;
+        accessTokenExpiresAt: number;
+        refreshToken: string;
+        user: UserDto;
+        session: SessionDto;
+      }>("POST", "/v1/auth/token/refresh", {
+        refreshToken: tokens.refreshToken,
+      });
+      await Promise.all([
+        this.secrets.set(KEYCHAIN_ACCESS_TOKEN, resp.accessToken),
+        this.secrets.set(KEYCHAIN_REFRESH_TOKEN, resp.refreshToken),
+      ]);
+      this.database.setSetting(
+        SETTING_ACCESS_EXPIRES_AT,
+        resp.accessTokenExpiresAt,
+      );
+      this.database.setSetting(SETTING_EMAIL, resp.user.email);
+      this.database.setSetting(SETTING_DISPLAY_NAME, resp.user.displayName);
+      this.database.setSetting(SETTING_SESSION_ID, resp.session.id);
+      return resp.accessToken;
+    })().finally(() => {
+      if (this.inFlightRefresh === refreshPromise) {
+        this.inFlightRefresh = null;
+      }
+    });
+    this.inFlightRefresh = refreshPromise;
+    return refreshPromise;
+  }
+
+  private async authedRawRequest(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<Response> {
+    let token = await this.getValidAccessToken(false);
+    let resp = await this.rawApiRequest(method, path, body, token);
+    if (resp.status === 401) {
+      token = await this.getValidAccessToken(true);
+      resp = await this.rawApiRequest(method, path, body, token);
+    }
+    return resp;
+  }
+
+  private async authedRequest<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+  ): Promise<T> {
+    const resp = await this.authedRawRequest(method, path, body);
+    if (!resp.ok) {
+      await throwResponseError(resp);
+    }
+    return (await resp.json()) as T;
   }
 
   private async clearLocalSession(): Promise<void> {
     await Promise.all([
-      this.secrets.delete(KEYCHAIN_SESSION_TOKEN),
+      this.secrets.delete(KEYCHAIN_ACCESS_TOKEN),
+      this.secrets.delete(KEYCHAIN_REFRESH_TOKEN),
       this.secrets.delete(KEYCHAIN_VAULT_KEY),
+      this.secrets.delete(LEGACY_KEYCHAIN_SESSION_TOKEN),
     ]);
     this.database.deleteSetting(SETTING_EMAIL);
+    this.database.deleteSetting(SETTING_DISPLAY_NAME);
     this.database.deleteSetting(SETTING_USER_ID);
     this.database.deleteSetting(SETTING_SESSION_ID);
+    this.database.deleteSetting(SETTING_ACCESS_EXPIRES_AT);
     this.database.deleteSetting(SETTING_REVISION);
     this.database.deleteSetting(SETTING_LAST_SYNCED_AT);
     this.database.deleteSetting(SETTING_LAST_SYNCED_BY);
@@ -675,54 +1017,78 @@ export class AccountSyncService {
   async getStatus(
     options: { refreshRemote?: boolean } = {},
   ): Promise<AccountStatus> {
-    const creds = await this.getCredentials();
+    const tokens = await this.getSessionTokens();
     const email = this.database.getSetting<string | null>(SETTING_EMAIL, null);
+    const displayName = this.database.getSetting<string | null>(
+      SETTING_DISPLAY_NAME,
+      null,
+    );
     const userId = this.database.getSetting<string | null>(SETTING_USER_ID, null);
     const sessionId = this.database.getSetting<string | null>(
       SETTING_SESSION_ID,
       null,
     );
-    const signedIn = Boolean(creds && email && userId);
+    const signedIn = Boolean(tokens && email && userId);
+    const vaultUnlocked = Boolean(signedIn && tokens?.vaultKey);
 
-    if (signedIn && creds && options.refreshRemote) {
+    if (signedIn && options.refreshRemote) {
       try {
-        const me = await this.apiRequest<MeResponse>(
-          "GET",
-          "/v1/auth/me",
-          undefined,
-          creds.token,
+        const me = await this.authedRequest<MeResponse>("GET", "/v1/auth/me");
+        this.cachedSessions = (me.sessions ?? []).map((s) => ({
+          id: s.id,
+          appId: s.appId,
+          platform: s.platform,
+          deviceName: s.deviceName,
+          createdAt: s.createdAt ?? s.lastSeenAt,
+          lastSeenAt: s.lastSeenAt,
+          current: Boolean(s.isCurrent || s.id === sessionId),
+        }));
+        const kipApp = (me.apps ?? []).find(
+          (a) => a.appId === APP_ID && a.namespace === CONFIG_NAMESPACE,
         );
-        this.cachedSessions = me.sessions;
-        if (me.config) {
+        if (kipApp) {
           this.database.setSetting(
             SETTING_LAST_SYNCED_BY,
-            me.config.updatedByDevice || null,
+            kipApp.updatedByDevice || null,
           );
         }
+        this.database.setSetting(SETTING_EMAIL, me.user.email);
+        this.database.setSetting(SETTING_DISPLAY_NAME, me.user.displayName);
         this.lastError = null;
       } catch (error) {
         if (isUnauthorizedError(error)) {
           await this.clearLocalSession();
           this.lastError = "Session expired. Please sign in again.";
-          return this.buildStatusObject(false, null, null, null);
+          return this.buildStatusObject(false, false, null, null, null, null);
         }
         this.lastError =
-          error instanceof Error ? error.message : "Failed to reach sync server.";
+          error instanceof Error ? error.message : "Failed to reach Songjian ID.";
       }
     }
 
-    return this.buildStatusObject(signedIn, email, userId, sessionId);
+    return this.buildStatusObject(
+      signedIn,
+      vaultUnlocked,
+      this.database.getSetting<string | null>(SETTING_EMAIL, email),
+      this.database.getSetting<string | null>(SETTING_DISPLAY_NAME, displayName),
+      userId,
+      sessionId,
+    );
   }
 
   private buildStatusObject(
     signedIn: boolean,
+    vaultUnlocked: boolean,
     email: string | null,
+    displayName: string | null,
     userId: string | null,
     sessionId: string | null,
   ): AccountStatus {
     return {
       signedIn,
+      vaultUnlocked,
       email: signedIn ? email : null,
+      displayName: signedIn ? displayName : null,
       userId: signedIn ? userId : null,
       sessionId: signedIn ? sessionId : null,
       serverUrl: this.getServerUrl(),
@@ -743,108 +1109,377 @@ export class AccountSyncService {
     };
   }
 
-  async register(input: {
-    email: string;
-    password: string;
+  /** Opens the Songjian ID web console (Passkeys, invites, connected apps). */
+  openConsole(serverUrl?: string): { opened: boolean } {
+    const target = normalizeServerUrl(serverUrl ?? this.getServerUrl());
+    const ok = this.openExternal(target);
+    return { opened: ok !== false };
+  }
+
+  /** Cancels an in-flight Browser PKCE SSO loopback wait, if any. */
+  cancelBrowserSignIn(): void {
+    const cancel = this.activeBrowserCancel;
+    this.activeBrowserCancel = null;
+    if (cancel) cancel();
+  }
+
+  /**
+   * Primary passwordless sign-in: opens `https://id.songjian.li/authorize` in the
+   * user's default browser (with Passkey + Bitwarden), listens on an ephemeral
+   * loopback port, exchanges the PKCE code, and unseals MVK via ephemeral ECDH P-256.
+   */
+  async startBrowserSignIn(input?: {
     serverUrl?: string;
     deviceName?: string;
   }): Promise<AccountStatus> {
-    const serverUrl = normalizeServerUrl(input.serverUrl ?? this.getServerUrl());
-    const email = input.email.trim().toLowerCase();
-    const password = input.password;
-    const deviceName = (input.deviceName ?? "").trim() || this.getDeviceName();
+    this.cancelBrowserSignIn();
 
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      throw new Error("Please enter a valid email address.");
-    }
-    if (password.length < 8) {
-      throw new Error("Password must be at least 8 characters.");
-    }
-
-    const vaultKey = generateVaultKey();
-    const { kdfSalt, wrappedVaultKey } = await wrapVaultKey(vaultKey, password);
-
+    const serverUrl = normalizeServerUrl(input?.serverUrl ?? this.getServerUrl());
+    const deviceName = (input?.deviceName ?? "").trim() || this.getDeviceName();
     this.database.setSetting(SETTING_SERVER_URL, serverUrl);
     this.database.setSetting(SETTING_DEVICE_NAME, deviceName);
 
-    const response = await this.apiRequest<AuthResponse>(
-      "POST",
-      "/v1/auth/register",
-      {
-        email,
-        password,
-        deviceName,
-        kdfSalt,
-        wrappedVaultKey,
+    const codeVerifier = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+    const codeChallenge = bytesToBase64Url(
+      new Uint8Array(await crypto.subtle.digest("SHA-256", toBytes(codeVerifier))),
+    );
+    const state = bytesToBase64Url(crypto.getRandomValues(new Uint8Array(16)));
+    const ecdhPair = (await crypto.subtle.generateKey(
+      { name: "ECDH", namedCurve: "P-256" },
+      true,
+      ["deriveBits"],
+    )) as CryptoKeyPair;
+    const ecdhPub = bytesToBase64Url(
+      new Uint8Array(await crypto.subtle.exportKey("raw", ecdhPair.publicKey)),
+    );
+
+    let settled = false;
+    let resolveCallback!: (val: { code?: string; error?: string }) => void;
+    const callbackPromise = new Promise<{ code?: string; error?: string }>(
+      (resolve) => {
+        resolveCallback = (val) => {
+          if (settled) return;
+          settled = true;
+          resolve(val);
+        };
       },
     );
 
-    await this.persistSession(response, vaultKey);
-    this.lastError = null;
-    await this.syncNow();
-    return this.getStatus({ refreshRemote: true });
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname !== "/callback") {
+          return new Response("Not found", { status: 404 });
+        }
+        const returnedState = url.searchParams.get("state");
+        const error = url.searchParams.get("error");
+        const code = url.searchParams.get("code");
+        if (returnedState !== state) {
+          resolveCallback({ error: "Sign-in state mismatch. Please try again." });
+          return renderLoopbackHtml(
+            "Sign-in failed",
+            "State verification failed. You can close this tab and retry in Kip.",
+            false,
+          );
+        }
+        if (error || !code) {
+          resolveCallback({ error: error || "Authorization was cancelled." });
+          return renderLoopbackHtml(
+            "Sign-in cancelled",
+            "You can close this tab and return to Kip.",
+            false,
+          );
+        }
+        resolveCallback({ code });
+        return renderLoopbackHtml(
+          "Signed in to Kip",
+          "Songjian ID connected. You can close this tab and return to Kip.",
+          true,
+        );
+      },
+    });
+
+    const redirectUri = `http://127.0.0.1:${server.port}/callback`;
+    const authUrl = new URL(`${serverUrl}/authorize`);
+    authUrl.searchParams.set("app_id", APP_ID);
+    authUrl.searchParams.set("device_id", this.getDeviceId());
+    authUrl.searchParams.set("device_name", deviceName);
+    authUrl.searchParams.set("platform", detectPlatform());
+    if (this.appVersion) authUrl.searchParams.set("app_version", this.appVersion);
+    authUrl.searchParams.set("redirect_uri", redirectUri);
+    authUrl.searchParams.set("state", state);
+    authUrl.searchParams.set("code_challenge", codeChallenge);
+    authUrl.searchParams.set("ecdh_pub", ecdhPub);
+
+    const timer = setTimeout(() => {
+      resolveCallback({ error: "Browser sign-in timed out after 3 minutes." });
+    }, BROWSER_SIGNIN_TIMEOUT_MS);
+
+    this.activeBrowserCancel = () => {
+      resolveCallback({ error: "Sign-in cancelled." });
+    };
+
+    try {
+      this.openExternal(authUrl.toString());
+      const cb = await callbackPromise;
+      if (cb.error || !cb.code) {
+        throw new Error(cb.error || "Sign-in failed.");
+      }
+
+      const tokenResp = await this.apiRequest<TokenAuthResponse>(
+        "POST",
+        "/v1/oauth/token",
+        {
+          code: cb.code,
+          codeVerifier,
+          redirectUri,
+        },
+      );
+
+      let mvk: Uint8Array | null = null;
+      if (tokenResp.sealedVaultKey) {
+        mvk = await unsealMvkFromPeer(
+          tokenResp.sealedVaultKey,
+          ecdhPair.privateKey,
+          `oauth:${codeChallenge}`,
+        );
+      }
+
+      await this.persistSession(tokenResp, mvk);
+      this.lastError = null;
+      if (mvk) {
+        await this.syncNow();
+      }
+      const status = await this.getStatus({ refreshRemote: true });
+      this.hooks.onStatusChange?.(status);
+      return status;
+    } finally {
+      clearTimeout(timer);
+      this.activeBrowserCancel = null;
+      try {
+        // Graceful stop so the browser receives the loopback confirmation HTML cleanly.
+        void server.stop(false);
+      } catch {
+        // Ignore stop errors
+      }
+    }
   }
 
-  async login(input: {
+  /**
+   * Cross-device sign-in (Windows / no-Passkey devices): starts a Device Code Flow
+   * and returns an inline QR SVG + 8-character code (`XXXX-XXXX`) to approve on phone/Mac.
+   */
+  async startDeviceSignIn(input?: {
+    serverUrl?: string;
+    deviceName?: string;
+  }): Promise<DeviceSignInChallenge> {
+    const serverUrl = normalizeServerUrl(input?.serverUrl ?? this.getServerUrl());
+    const deviceName = (input?.deviceName ?? "").trim() || this.getDeviceName();
+    this.database.setSetting(SETTING_SERVER_URL, serverUrl);
+    this.database.setSetting(SETTING_DEVICE_NAME, deviceName);
+
+    const ecdhPair = (await crypto.subtle.generateKey(
+      { name: "ECDH", namedCurve: "P-256" },
+      true,
+      ["deriveBits"],
+    )) as CryptoKeyPair;
+    const ecdhPub = bytesToBase64Url(
+      new Uint8Array(await crypto.subtle.exportKey("raw", ecdhPair.publicKey)),
+    );
+
+    const started = await this.apiRequest<DeviceSignInChallenge>(
+      "POST",
+      "/v1/device/start",
+      {
+        appId: APP_ID,
+        deviceId: this.getDeviceId(),
+        deviceName,
+        platform: detectPlatform(),
+        appVersion: this.appVersion,
+        ecdhPub,
+      },
+    );
+
+    // Prune expired pending entries
+    const now = this.nowFn();
+    for (const [k, v] of this.pendingDeviceFlows) {
+      if (v.expiresAt < now) this.pendingDeviceFlows.delete(k);
+    }
+
+    this.pendingDeviceFlows.set(started.deviceCode, {
+      deviceCode: started.deviceCode,
+      userCode: started.userCode,
+      ecdhPrivateKey: ecdhPair.privateKey,
+      expiresAt: started.expiresAt,
+    });
+
+    return started;
+  }
+
+  /** Polls an active Device Code Flow and completes sign-in + ECDH MVK handoff once approved. */
+  async pollDeviceSignIn(deviceCode: string): Promise<DeviceSignInPollResult> {
+    const pending = this.pendingDeviceFlows.get(deviceCode);
+    if (!pending) {
+      return { status: "expired" };
+    }
+
+    const resp = await this.rawApiRequest("POST", "/v1/device/poll", {
+      deviceCode,
+    });
+    if (resp.status === 202) {
+      return { status: "pending" };
+    }
+    if (resp.status === 403) {
+      this.pendingDeviceFlows.delete(deviceCode);
+      return { status: "denied" };
+    }
+    if (resp.status === 410 || resp.status === 404) {
+      this.pendingDeviceFlows.delete(deviceCode);
+      return { status: "expired" };
+    }
+    if (!resp.ok) {
+      await throwResponseError(resp);
+    }
+
+    const body = (await resp.json()) as TokenAuthResponse & { status: string };
+    if (body.status !== "approved") {
+      return { status: "pending" };
+    }
+
+    this.pendingDeviceFlows.delete(deviceCode);
+    let mvk: Uint8Array | null = null;
+    if (body.sealedVaultKey) {
+      mvk = await unsealMvkFromPeer(
+        body.sealedVaultKey,
+        pending.ecdhPrivateKey,
+        `device:${normalizeUserCode(pending.userCode)}`,
+      );
+    }
+
+    await this.persistSession(body, mvk);
+    this.lastError = null;
+    if (mvk) {
+      await this.syncNow();
+    }
+    const account = await this.getStatus({ refreshRemote: true });
+    this.hooks.onStatusChange?.(account);
+    return { status: "approved", account };
+  }
+
+  /** Break-glass sign-in with Email + Recovery Key (`SJ-XXXX-...`) without needing a browser. */
+  async loginWithRecoveryKey(input: {
     email: string;
-    password: string;
+    recoveryKey: string;
     serverUrl?: string;
     deviceName?: string;
   }): Promise<AccountStatus> {
     const serverUrl = normalizeServerUrl(input.serverUrl ?? this.getServerUrl());
     const email = input.email.trim().toLowerCase();
-    const password = input.password;
     const deviceName = (input.deviceName ?? "").trim() || this.getDeviceName();
-
-    if (!email || !password) {
-      throw new Error("Please enter your email and password.");
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new Error("Please enter a valid email address.");
     }
+
+    const secret = parseRecoveryKey(input.recoveryKey);
+    const { authVerifier } = await deriveRecoveryKeys(secret);
 
     this.database.setSetting(SETTING_SERVER_URL, serverUrl);
     this.database.setSetting(SETTING_DEVICE_NAME, deviceName);
 
-    const response = await this.apiRequest<AuthResponse>("POST", "/v1/auth/login", {
-      email,
-      password,
-      deviceName,
-    });
-
-    const vaultKey = await unwrapVaultKey(
-      response.vault.wrappedVaultKey,
-      password,
-      response.vault.kdfSalt,
+    const response = await this.apiRequest<TokenAuthResponse>(
+      "POST",
+      "/v1/auth/recovery/login",
+      {
+        email,
+        authVerifier,
+        appId: APP_ID,
+        deviceId: this.getDeviceId(),
+        deviceName,
+        platform: detectPlatform(),
+        appVersion: this.appVersion,
+      },
     );
 
-    await this.persistSession(response, vaultKey);
+    const recWrap = (response.vaultWraps ?? []).find(
+      (w) => w.kind === "recovery_key",
+    );
+    if (!recWrap) {
+      throw new Error("No recovery vault wrap found on this account.");
+    }
+    const mvk = await unwrapMvkWithRecoveryKey(recWrap.wrappedMvk, secret);
+
+    await this.persistSession(response, mvk);
     this.lastError = null;
     await this.syncNow();
-    return this.getStatus({ refreshRemote: true });
+    const status = await this.getStatus({ refreshRemote: true });
+    this.hooks.onStatusChange?.(status);
+    return status;
+  }
+
+  /**
+   * Unlocks the E2EE vault with Recovery Key when a browser/device signed in
+   * without Passkey PRF (so `sealedVaultKey` wasn't transferred automatically).
+   */
+  async unlockVault(recoveryKey: string): Promise<AccountStatus> {
+    const secret = parseRecoveryKey(recoveryKey);
+    const wrapsResp = await this.authedRequest<{ vaultWraps: VaultWrapDto[] }>(
+      "GET",
+      "/v1/vault/wraps",
+    );
+    const recWrap = (wrapsResp.vaultWraps ?? []).find(
+      (w) => w.kind === "recovery_key",
+    );
+    if (!recWrap) {
+      throw new Error("No recovery vault wrap found on this account.");
+    }
+    const mvk = await unwrapMvkWithRecoveryKey(recWrap.wrappedMvk, secret);
+    await this.secrets.set(KEYCHAIN_VAULT_KEY, bytesToBase64Url(mvk));
+    this.lastError = null;
+    await this.syncNow();
+    const status = await this.getStatus({ refreshRemote: true });
+    this.hooks.onStatusChange?.(status);
+    return status;
   }
 
   private async persistSession(
-    response: AuthResponse,
-    vaultKey: Uint8Array,
+    response: TokenAuthResponse,
+    vaultKey: Uint8Array | null,
   ): Promise<void> {
-    await Promise.all([
-      this.secrets.set(KEYCHAIN_SESSION_TOKEN, response.token),
-      this.secrets.set(KEYCHAIN_VAULT_KEY, bytesToBase64Url(vaultKey)),
-    ]);
+    const ops: Array<Promise<void>> = [
+      this.secrets.set(KEYCHAIN_ACCESS_TOKEN, response.accessToken),
+      this.secrets.set(KEYCHAIN_REFRESH_TOKEN, response.refreshToken),
+    ];
+    if (vaultKey) {
+      ops.push(this.secrets.set(KEYCHAIN_VAULT_KEY, bytesToBase64Url(vaultKey)));
+    } else {
+      ops.push(this.secrets.delete(KEYCHAIN_VAULT_KEY));
+    }
+    await Promise.all(ops);
+
     this.database.setSetting(SETTING_EMAIL, response.user.email);
+    this.database.setSetting(SETTING_DISPLAY_NAME, response.user.displayName);
     this.database.setSetting(SETTING_USER_ID, response.user.id);
-    this.database.setSetting(SETTING_SESSION_ID, response.sessionId);
+    this.database.setSetting(SETTING_SESSION_ID, response.session.id);
+    this.database.setSetting(
+      SETTING_ACCESS_EXPIRES_AT,
+      response.accessTokenExpiresAt,
+    );
     this.database.setSetting(SETTING_REVISION, 0);
     this.database.deleteSetting(SETTING_LAST_HASH);
   }
 
   async logout(): Promise<AccountStatus> {
     this.cancelScheduledSync();
-    const creds = await this.getCredentials();
-    if (creds) {
-      try {
-        await this.apiRequest("POST", "/v1/auth/logout", {}, creds.token);
-      } catch {
-        // Always sign out locally even if the network is unreachable.
+    this.cancelBrowserSignIn();
+    try {
+      const tokens = await this.getSessionTokens();
+      if (tokens) {
+        await this.authedRequest("POST", "/v1/auth/logout", {});
       }
+    } catch {
+      // Always sign out locally even if the network is unreachable.
     }
     await this.clearLocalSession();
     this.lastError = null;
@@ -878,53 +1513,27 @@ export class AccountSyncService {
     }
     const status = await this.getStatus({ refreshRemote: false });
     this.hooks.onStatusChange?.(status);
-    if (status.signedIn && input.includeSecrets !== undefined && status.autoSync) {
+    if (
+      status.signedIn &&
+      status.vaultUnlocked &&
+      input.includeSecrets !== undefined &&
+      status.autoSync
+    ) {
       this.scheduleAutoSync();
     }
     return status;
   }
 
-  async changePassword(input: {
-    currentPassword: string;
-    newPassword: string;
-    revokeOtherSessions?: boolean;
-  }): Promise<AccountStatus> {
-    const creds = await this.getCredentials();
-    if (!creds) throw new Error("You are not signed in.");
-    if (input.newPassword.length < 8) {
-      throw new Error("New password must be at least 8 characters.");
-    }
-    const { kdfSalt, wrappedVaultKey } = await wrapVaultKey(
-      creds.vaultKey,
-      input.newPassword,
-    );
-    await this.apiRequest(
-      "POST",
-      "/v1/auth/password",
-      {
-        currentPassword: input.currentPassword,
-        newPassword: input.newPassword,
-        kdfSalt,
-        wrappedVaultKey,
-        revokeOtherSessions: input.revokeOtherSessions !== false,
-      },
-      creds.token,
-    );
-    return this.getStatus({ refreshRemote: true });
-  }
-
   async revokeSession(sessionId: string): Promise<AccountStatus> {
-    const creds = await this.getCredentials();
-    if (!creds) throw new Error("You are not signed in.");
+    const tokens = await this.getSessionTokens();
+    if (!tokens) throw new Error("You are not signed in.");
     const currentSessionId = this.database.getSetting<string | null>(
       SETTING_SESSION_ID,
       null,
     );
-    await this.apiRequest(
+    await this.authedRequest(
       "DELETE",
-      `/v1/auth/sessions/${encodeURIComponent(sessionId)}`,
-      undefined,
-      creds.token,
+      `/v1/sessions/${encodeURIComponent(sessionId)}`,
     );
     if (sessionId === currentSessionId) {
       await this.clearLocalSession();
@@ -1019,6 +1628,8 @@ export class AccountSyncService {
   dispose(): void {
     this.disposed = true;
     this.cancelScheduledSync();
+    this.cancelBrowserSignIn();
+    this.pendingDeviceFlows.clear();
   }
 
   async syncNow(): Promise<AccountSyncResult> {
@@ -1032,24 +1643,28 @@ export class AccountSyncService {
 
   private async runSync(): Promise<AccountSyncResult> {
     this.cancelScheduledSync();
-    const creds = await this.getCredentials();
-    if (!creds) {
+    const tokens = await this.getSessionTokens();
+    if (!tokens) {
       throw new Error("Sign in to sync your configuration.");
     }
+    if (!tokens.vaultKey) {
+      throw new Error("Vault is locked. Enter your Recovery Key to unlock sync.");
+    }
+    const vaultKey = tokens.vaultKey;
 
     this.syncing = true;
     this.lastError = null;
     this.emitStatus();
 
+    const configPath = `/v1/apps/${APP_ID}/config/${CONFIG_NAMESPACE}`;
+
     try {
       const localRevision = this.getRevision();
-      const remoteResp = await this.apiRequest<GetConfigResponse>(
+      const remoteResp = await this.authedRequest<GetConfigResponse>(
         "GET",
         localRevision > 0
-          ? `/v1/sync/config?sinceRevision=${localRevision}`
-          : "/v1/sync/config",
-        undefined,
-        creds.token,
+          ? `${configPath}?sinceRevision=${localRevision}`
+          : configPath,
       );
 
       let activeRevision = remoteResp.revision;
@@ -1060,14 +1675,15 @@ export class AccountSyncService {
 
       if (remoteResp.snapshot) {
         remotePayload = await decryptJsonPayload<SyncedConfigPayload>(
-          creds.vaultKey,
+          vaultKey,
           remoteResp.snapshot.ciphertext,
           remoteResp.snapshot.iv,
+          remoteResp.snapshot.revision,
         );
         remoteHash = hashSyncedPayload(remotePayload);
       }
 
-      let localPayload = await this.exportLocalPayload();
+      const localPayload = await this.exportLocalPayload();
       const localHashBefore = hashSyncedPayload(localPayload);
 
       let candidate = localPayload;
@@ -1083,7 +1699,6 @@ export class AccountSyncService {
           pulled = true;
           merged = hashSyncedPayload(candidate) !== remoteHash;
         } else {
-          // Remote and local already match byte-for-byte in content.
           candidate = remotePayload;
         }
       }
@@ -1095,51 +1710,53 @@ export class AccountSyncService {
         "",
       );
       let syncedByDevice =
-        remoteResp.snapshot?.updatedByDevice ??
-        remoteResp.updatedByDevice ??
-        this.getDeviceName();
+        remoteResp.snapshot?.updatedByDevice ?? this.getDeviceName();
 
       const needsPush =
         activeRevision === 0 ||
-        (remotePayload ? candidateHash !== remoteHash : candidateHash !== lastKnownHash);
+        (remotePayload
+          ? candidateHash !== remoteHash
+          : candidateHash !== lastKnownHash);
 
       if (needsPush) {
         let baseRevision = activeRevision;
         for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt += 1) {
-          const encrypted = await encryptJsonPayload(creds.vaultKey, candidate);
-          const putResp = await this.rawApiRequest(
-            "PUT",
-            "/v1/sync/config",
-            {
-              baseRevision,
-              ciphertext: encrypted.ciphertext,
-              iv: encrypted.iv,
-              sha256: encrypted.sha256,
-              deviceName: this.getDeviceName(),
-            },
-            creds.token,
+          const nextRevision = baseRevision + 1;
+          const encrypted = await encryptJsonPayload(
+            vaultKey,
+            candidate,
+            nextRevision,
           );
+          const putResp = await this.authedRawRequest("PUT", configPath, {
+            baseRevision,
+            ciphertext: encrypted.ciphertext,
+            iv: encrypted.iv,
+            contentHash: encrypted.contentHash,
+            summary: this.computeSummary(),
+            deviceName: this.getDeviceName(),
+          });
 
           if (putResp.ok) {
             const body = (await putResp.json()) as PutConfigResponse;
             activeRevision = body.revision;
-            syncedByDevice = body.updatedByDevice || this.getDeviceName();
-            pushed = true;
+            syncedByDevice = this.getDeviceName();
+            pushed = !body.unchanged;
             break;
           }
 
           if (putResp.status === 409) {
             const conflict = (await putResp.json().catch(() => ({}))) as {
               revision?: number;
-              snapshot?: RemoteSnapshot | null;
+              latest?: RemoteSnapshot | null;
             };
-            if (!conflict.snapshot) {
+            if (!conflict.latest) {
               throw new Error("Sync conflict occurred; please try again.");
             }
             const latestRemote = await decryptJsonPayload<SyncedConfigPayload>(
-              creds.vaultKey,
-              conflict.snapshot.ciphertext,
-              conflict.snapshot.iv,
+              vaultKey,
+              conflict.latest.ciphertext,
+              conflict.latest.iv,
+              conflict.latest.revision,
             );
             const latestLocal = await this.exportLocalPayload();
             candidate = mergeConfigPayloads(
@@ -1152,10 +1769,10 @@ export class AccountSyncService {
             candidateHash = hashSyncedPayload(candidate);
             pulled = true;
             merged = true;
-            baseRevision = conflict.snapshot.revision;
+            baseRevision = conflict.latest.revision;
             if (candidateHash === hashSyncedPayload(latestRemote)) {
               activeRevision = baseRevision;
-              syncedByDevice = conflict.snapshot.updatedByDevice;
+              syncedByDevice = conflict.latest.updatedByDevice;
               break;
             }
             continue;
@@ -1175,7 +1792,7 @@ export class AccountSyncService {
         await this.hooks.onConfigApplied({ revision: activeRevision, syncedAt });
       }
 
-      const result: AccountSyncResult = {
+      return {
         revision: activeRevision,
         pushed,
         pulled,
@@ -1183,7 +1800,6 @@ export class AccountSyncService {
         syncedAt,
         summary: this.computeSummary(),
       };
-      return result;
     } catch (error) {
       if (isUnauthorizedError(error)) {
         await this.clearLocalSession();
@@ -1583,10 +2199,12 @@ function isUnauthorizedError(error: unknown): boolean {
 }
 
 async function throwResponseError(response: Response): Promise<never> {
-  let message = `Sync server error (${response.status}).`;
+  let message = `Songjian ID error (${response.status}).`;
   try {
-    const data = (await response.json()) as { error?: string };
-    if (typeof data?.error === "string" && data.error.trim()) {
+    const data = (await response.json()) as { message?: string; error?: string };
+    if (typeof data?.message === "string" && data.message.trim()) {
+      message = data.message.trim();
+    } else if (typeof data?.error === "string" && data.error.trim()) {
       message = data.error.trim();
     }
   } catch {

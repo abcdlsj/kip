@@ -1,26 +1,37 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
+  ExternalLink,
+  Fingerprint,
   KeyRound,
   Laptop,
   Loader2,
   Lock,
   LogOut,
+  QrCode,
   RefreshCw,
   Server,
+  ShieldAlert,
 } from "lucide-react";
-import type { AccountStatus } from "../../../shared/types";
+import type {
+  AccountStatus,
+  DeviceSignInChallenge,
+} from "../../../shared/types";
 import { request } from "../../rpc-client";
 import { useUiStore } from "../../stores/ui-store";
 
-type AuthMode = "login" | "register";
+type SignInMode = "passkey" | "device";
 
 interface Notice {
   tone: "ok" | "error" | "info";
   text: string;
 }
+
+const DEFAULT_SERVER_URL = "https://id.songjian.li";
 
 function formatRelativeTime(timestamp: number | null): string {
   if (!timestamp) return "Never";
@@ -44,29 +55,46 @@ function hostFromUrl(url: string): string {
   }
 }
 
+function formatCountdown(expiresAt: number, now: number): string {
+  const remainSec = Math.max(0, Math.floor((expiresAt - now) / 1000));
+  const min = Math.floor(remainSec / 60);
+  const sec = remainSec % 60;
+  return `${min}:${String(sec).padStart(2, "0")}`;
+}
+
+function appLabel(appId?: string): string | null {
+  if (!appId) return null;
+  if (appId === "web") return "Console";
+  return appId.charAt(0).toUpperCase() + appId.slice(1);
+}
+
 export function AccountPanel() {
   const account = useUiStore((state) => state.account);
   const setAccount = useUiStore((state) => state.setAccount);
   const refreshSettings = useUiStore((state) => state.refresh);
   const refreshProviders = useUiStore((state) => state.refreshProviders);
 
-  const [mode, setMode] = useState<AuthMode>("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
+  const [mode, setMode] = useState<SignInMode>("passkey");
   const [serverUrl, setServerUrl] = useState(
-    account?.serverUrl ?? "https://kip-sync.songjian.li",
+    account?.serverUrl ?? DEFAULT_SERVER_URL,
   );
   const [deviceName, setDeviceName] = useState(account?.deviceName ?? "");
+  const [showRecovery, setShowRecovery] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [showSecurity, setShowSecurity] = useState(false);
+  const [showDeviceSettings, setShowDeviceSettings] = useState(false);
 
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [recoveryEmail, setRecoveryEmail] = useState("");
+  const [recoveryKey, setRecoveryKey] = useState("");
+  const [unlockKey, setUnlockKey] = useState("");
+
+  const [deviceChallenge, setDeviceChallenge] =
+    useState<DeviceSignInChallenge | null>(null);
+  const [deviceNow, setDeviceNow] = useState(() => Date.now());
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const pollActiveRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -94,40 +122,98 @@ export function AccountPanel() {
     await Promise.all([refreshSettings(), refreshProviders()]);
   };
 
-  const handleAuthSubmit = async (event: FormEvent) => {
-    event.preventDefault();
-    setNotice(null);
-
-    if (mode === "register" && password !== confirmPassword) {
-      setNotice({ tone: "error", text: "Passwords do not match." });
+  // Device Code Flow polling + countdown
+  useEffect(() => {
+    if (!deviceChallenge || mode !== "device" || account?.signedIn) {
+      pollActiveRef.current = false;
       return;
     }
 
-    setBusy("auth");
-    try {
-      const next =
-        mode === "register"
-          ? await request("registerAccount", {
-              email: email.trim(),
-              password,
-              serverUrl: serverUrl.trim() || undefined,
-              deviceName: deviceName.trim() || undefined,
-            })
-          : await request("loginAccount", {
-              email: email.trim(),
-              password,
-              serverUrl: serverUrl.trim() || undefined,
-              deviceName: deviceName.trim() || undefined,
+    pollActiveRef.current = true;
+    const intervalMs = Math.max(1500, (deviceChallenge.interval || 2) * 1000);
+    let stopped = false;
+
+    const tick = setInterval(() => {
+      setDeviceNow(Date.now());
+    }, 1000);
+
+    const pollLoop = async () => {
+      while (!stopped && pollActiveRef.current) {
+        await new Promise((resolve) => setTimeout(resolve, intervalMs));
+        if (stopped || !pollActiveRef.current) break;
+        try {
+          const res = await request("pollDeviceSignIn", {
+            deviceCode: deviceChallenge.deviceCode,
+          });
+          if (stopped) break;
+          if (res.status === "approved" && res.account) {
+            stopped = true;
+            setDeviceChallenge(null);
+            await applySyncedUi(res.account);
+            setNotice({
+              tone: "ok",
+              text: res.account.vaultUnlocked
+                ? "Signed in via Songjian ID and synced configuration."
+                : "Signed in. Enter your recovery key to unlock encrypted sync.",
             });
+            break;
+          }
+          if (res.status === "denied") {
+            stopped = true;
+            setDeviceChallenge(null);
+            setNotice({
+              tone: "error",
+              text: "Sign-in request was declined on the approving device.",
+            });
+            break;
+          }
+          if (res.status === "expired") {
+            stopped = true;
+            setDeviceChallenge(null);
+            setNotice({
+              tone: "info",
+              text: "Device code expired. Generate a new code to try again.",
+            });
+            break;
+          }
+        } catch (error) {
+          if (stopped) break;
+          stopped = true;
+          setNotice({
+            tone: "error",
+            text:
+              error instanceof Error
+                ? error.message
+                : "Device sign-in polling failed.",
+          });
+          break;
+        }
+      }
+    };
+
+    void pollLoop();
+
+    return () => {
+      stopped = true;
+      pollActiveRef.current = false;
+      clearInterval(tick);
+    };
+  }, [deviceChallenge, mode, account?.signedIn]);
+
+  const handleBrowserSignIn = async () => {
+    setBusy("browser");
+    setNotice(null);
+    try {
+      const next = await request("startBrowserSignIn", {
+        serverUrl: serverUrl.trim() || undefined,
+        deviceName: deviceName.trim() || undefined,
+      });
       await applySyncedUi(next);
-      setPassword("");
-      setConfirmPassword("");
       setNotice({
         tone: "ok",
-        text:
-          mode === "register"
-            ? "Account created and configuration synced."
-            : "Signed in and configuration synced.",
+        text: next.vaultUnlocked
+          ? "Signed in with Songjian ID and configuration synced."
+          : "Signed in. Enter your recovery key to unlock encrypted sync.",
       });
     } catch (error) {
       setNotice({
@@ -135,7 +221,114 @@ export function AccountPanel() {
         text:
           error instanceof Error
             ? error.message
-            : "Authentication failed. Please try again.",
+            : "Browser sign-in did not complete.",
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleCancelBrowserSignIn = async () => {
+    try {
+      await request("cancelAccountSignIn", undefined);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleStartDeviceSignIn = async () => {
+    setBusy("device");
+    setNotice(null);
+    try {
+      const challenge = await request("startDeviceSignIn", {
+        serverUrl: serverUrl.trim() || undefined,
+        deviceName: deviceName.trim() || undefined,
+      });
+      setDeviceChallenge(challenge);
+      setDeviceNow(Date.now());
+    } catch (error) {
+      setNotice({
+        tone: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Failed to start QR / device sign-in.",
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleSelectMode = (nextMode: SignInMode) => {
+    setMode(nextMode);
+    setNotice(null);
+    if (nextMode === "device" && !deviceChallenge && busy === null) {
+      void handleStartDeviceSignIn();
+    }
+  };
+
+  const handleCopyUserCode = async () => {
+    if (!deviceChallenge) return;
+    try {
+      await navigator.clipboard.writeText(deviceChallenge.userCode);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleRecoveryLogin = async (event: FormEvent) => {
+    event.preventDefault();
+    setNotice(null);
+    setBusy("recovery");
+    try {
+      const next = await request("loginWithRecoveryKey", {
+        email: recoveryEmail.trim(),
+        recoveryKey: recoveryKey.trim(),
+        serverUrl: serverUrl.trim() || undefined,
+        deviceName: deviceName.trim() || undefined,
+      });
+      await applySyncedUi(next);
+      setRecoveryKey("");
+      setNotice({
+        tone: "ok",
+        text: "Signed in with recovery key and configuration synced.",
+      });
+    } catch (error) {
+      setNotice({
+        tone: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Recovery key sign-in failed.",
+      });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleUnlockVault = async (event: FormEvent) => {
+    event.preventDefault();
+    setNotice(null);
+    setBusy("unlock");
+    try {
+      const next = await request("unlockAccountVault", {
+        recoveryKey: unlockKey.trim(),
+      });
+      await applySyncedUi(next);
+      setUnlockKey("");
+      setNotice({
+        tone: "ok",
+        text: "Encrypted vault unlocked and configuration synced.",
+      });
+    } catch (error) {
+      setNotice({
+        tone: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Failed to unlock vault. Check your recovery key.",
       });
     } finally {
       setBusy(null);
@@ -177,6 +370,7 @@ export function AccountPanel() {
     try {
       const next = await request("logoutAccount", undefined);
       setAccount(next);
+      setDeviceChallenge(null);
       setNotice({ tone: "info", text: "Signed out on this device." });
     } catch (error) {
       setNotice({
@@ -185,6 +379,16 @@ export function AccountPanel() {
       });
     } finally {
       setBusy(null);
+    }
+  };
+
+  const handleOpenConsole = async () => {
+    try {
+      await request("openAccountConsole", {
+        serverUrl: serverUrl.trim() || undefined,
+      });
+    } catch {
+      // ignore
     }
   };
 
@@ -230,43 +434,12 @@ export function AccountPanel() {
     }
   };
 
-  const handleChangePassword = async (event: FormEvent) => {
-    event.preventDefault();
-    setNotice(null);
-    if (newPassword !== confirmNewPassword) {
-      setNotice({ tone: "error", text: "New passwords do not match." });
-      return;
-    }
-    setBusy("password");
-    try {
-      const next = await request("changeAccountPassword", {
-        currentPassword,
-        newPassword,
-        revokeOtherSessions: true,
-      });
-      setAccount(next);
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmNewPassword("");
-      setNotice({
-        tone: "ok",
-        text: "Password updated. Other devices will need to sign in again.",
-      });
-    } catch (error) {
-      setNotice({
-        tone: "error",
-        text:
-          error instanceof Error
-            ? error.message
-            : "Failed to change password.",
-      });
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const signedIn = Boolean(account?.signedIn && account.email);
-  const avatarLetter = (account?.email?.[0] ?? "K").toUpperCase();
+  const avatarLetter = (
+    account?.displayName?.[0] ??
+    account?.email?.[0] ??
+    "S"
+  ).toUpperCase();
   const summary = account?.summary ?? {
     preferences: 0,
     providers: 0,
@@ -277,161 +450,310 @@ export function AccountPanel() {
 
   return (
     <div>
-      <h2 className="text-[15px] font-semibold">Account</h2>
-      <p className="mt-1 max-w-[460px] text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
-        Sync providers, MCP servers, plugins, skills, and preferences across
-        devices with end-to-end encryption.
-      </p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="text-[15px] font-semibold">Songjian ID</h2>
+          <p className="mt-1 max-w-[440px] text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
+            Passwordless personal account for syncing providers, MCP servers,
+            plugins, skills, and preferences with end-to-end encryption.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void handleOpenConsole()}
+          className="btn-ghost h-7 shrink-0 rounded-[7px] px-2 text-[11.5px]"
+          title="Open Songjian ID web console"
+        >
+          <span>{hostFromUrl(serverUrl)}</span>
+          <ExternalLink size={11} strokeWidth={1.6} />
+        </button>
+      </div>
 
       {!signedIn ? (
-        <form onSubmit={(event) => void handleAuthSubmit(event)} className="mt-4">
+        <div className="mt-4">
           <div className="inline-flex rounded-[9px] border hairline bg-[var(--bg-sidebar)] p-0.5">
             {(
               [
-                { id: "login", label: "Sign in" },
-                { id: "register", label: "Create account" },
-              ] as Array<{ id: AuthMode; label: string }>
-            ).map((item) => (
+                { id: "passkey", label: "Passkey (Browser)", Icon: Fingerprint },
+                { id: "device", label: "QR / Code", Icon: QrCode },
+              ] as Array<{
+                id: SignInMode;
+                label: string;
+                Icon: typeof Fingerprint;
+              }>
+            ).map(({ id, label, Icon }) => (
               <button
                 type="button"
-                key={item.id}
-                onClick={() => {
-                  setMode(item.id);
-                  setNotice(null);
-                }}
-                className={`h-7 rounded-[7px] px-3 text-[12px] transition-colors ${
-                  mode === item.id
+                key={id}
+                onClick={() => handleSelectMode(id)}
+                className={`inline-flex h-7 items-center gap-1.5 rounded-[7px] px-3 text-[12px] transition-colors ${
+                  mode === id
                     ? "bg-[var(--bg-elevated)] font-medium text-[var(--text-primary)] shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                {item.label}
+                <Icon size={12} strokeWidth={1.6} />
+                {label}
               </button>
             ))}
           </div>
 
-          <div className="mt-3.5 space-y-2.5 rounded-[11px] border hairline bg-[var(--bg-subtle)] p-4">
-            <label className="block">
-              <span className="mb-1 block text-[11.5px] text-[var(--text-secondary)]">
-                Email
-              </span>
-              <input
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="you@example.com"
-                className="settings-input"
-              />
-            </label>
+          {mode === "passkey" ? (
+            <div className="mt-3.5 rounded-[11px] border hairline bg-[var(--bg-subtle)] p-4">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                    Sign in with Passkey
+                  </div>
+                  <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-secondary)]">
+                    Opens your browser on{" "}
+                    <span className="font-mono text-[11.5px]">
+                      {hostFromUrl(serverUrl)}
+                    </span>{" "}
+                    for Touch ID or Bitwarden Passkey, then returns to Kip
+                    automatically.
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {busy === "browser" ? (
+                    <>
+                      <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+                        <Loader2 size={12} className="animate-spin" />
+                        Waiting…
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCancelBrowserSignIn()}
+                        className="btn-secondary h-8 rounded-[8px] px-3 text-[12px]"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={() => void handleBrowserSignIn()}
+                      className="btn-primary h-8.5 rounded-[8px] px-3.5 text-[12.5px]"
+                    >
+                      <Fingerprint size={13} strokeWidth={1.7} />
+                      Sign in with Browser
+                    </button>
+                  )}
+                </div>
+              </div>
 
-            <label className="block">
-              <span className="mb-1 block text-[11.5px] text-[var(--text-secondary)]">
-                Password
-              </span>
-              <input
-                type="password"
-                required
-                minLength={8}
-                autoComplete={
-                  mode === "register" ? "new-password" : "current-password"
-                }
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder={
-                  mode === "register" ? "At least 8 characters" : "••••••••"
-                }
-                className="settings-input"
-              />
-            </label>
-
-            {mode === "register" && (
-              <label className="block">
-                <span className="mb-1 block text-[11.5px] text-[var(--text-secondary)]">
-                  Confirm password
-                </span>
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  autoComplete="new-password"
-                  value={confirmPassword}
-                  onChange={(event) => setConfirmPassword(event.target.value)}
-                  placeholder="Repeat password"
-                  className="settings-input"
-                />
-              </label>
-            )}
-
-            <div className="flex items-center justify-between gap-3 pt-1">
-              <span className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)]">
+              <div className="mt-3 flex items-center gap-1.5 border-t hairline pt-2.5 text-[11.5px] text-[var(--text-muted)]">
                 <Lock size={11} strokeWidth={1.6} className="shrink-0" />
-                Encrypted locally with AES-256-GCM before upload.
-              </span>
-              <button
-                type="submit"
-                disabled={busy !== null}
-                className="btn-primary h-8 shrink-0 rounded-[8px] px-3.5 text-[12.5px]"
-              >
-                {busy === "auth" && (
-                  <Loader2 size={12} className="animate-spin" />
-                )}
-                {mode === "register" ? "Create account" : "Sign in"}
-              </button>
+                <span>
+                  Vault key is sealed end-to-end (ECDH + AES-256-GCM); server
+                  never sees plaintext.
+                </span>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="mt-3.5 rounded-[11px] border hairline bg-[var(--bg-subtle)] p-4">
+              {busy === "device" && !deviceChallenge ? (
+                <div className="flex h-36 items-center justify-center gap-2 text-[12.5px] text-[var(--text-secondary)]">
+                  <Loader2 size={14} className="animate-spin" />
+                  Generating pairing code…
+                </div>
+              ) : deviceChallenge ? (
+                <div className="flex items-center gap-4">
+                  <div
+                    className="h-[124px] w-[124px] shrink-0 overflow-hidden rounded-[9px] border hairline bg-white p-1.5"
+                    dangerouslySetInnerHTML={{
+                      __html: deviceChallenge.qrSvg,
+                    }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
+                      Scan with your phone or open{" "}
+                      <span className="font-mono text-[11.5px]">
+                        {hostFromUrl(serverUrl)}/device
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
+                      Ideal for Windows or devices without Passkey. Approve on
+                      an already signed-in device.
+                    </p>
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <span className="rounded-[7px] border hairline bg-[var(--bg-elevated)] px-2.5 py-1 font-mono text-[16px] font-semibold tracking-[0.14em] text-[var(--text-primary)]">
+                        {deviceChallenge.userCode}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyUserCode()}
+                        className="btn-secondary h-7.5 rounded-[7px] px-2 text-[11.5px]"
+                      >
+                        {copiedCode ? (
+                          <Check size={12} strokeWidth={1.8} />
+                        ) : (
+                          <Copy size={12} strokeWidth={1.6} />
+                        )}
+                        {copiedCode ? "Copied" : "Copy"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        onClick={() => void handleStartDeviceSignIn()}
+                        className="btn-ghost h-7.5 rounded-[7px] px-2 text-[11.5px]"
+                        title="Generate a new code"
+                      >
+                        <RefreshCw size={11} strokeWidth={1.6} />
+                      </button>
+                    </div>
+                    <div className="mt-2 flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                      <Loader2 size={10} className="animate-spin" />
+                      <span>
+                        Waiting for approval · expires in{" "}
+                        {formatCountdown(deviceChallenge.expiresAt, deviceNow)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[12px] text-[var(--text-secondary)]">
+                    Generate a QR code and pairing code to sign in from another
+                    device.
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => void handleStartDeviceSignIn()}
+                    className="btn-primary h-8 shrink-0 rounded-[8px] px-3 text-[12px]"
+                  >
+                    <QrCode size={12} strokeWidth={1.6} />
+                    Generate code
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {notice && <NoticeBanner notice={notice} />}
 
-          <div className="mt-3">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((v) => !v)}
-              className="btn-ghost h-7 rounded-[7px] px-1.5 text-[11.5px]"
-            >
-              {showAdvanced ? (
-                <ChevronDown size={12} strokeWidth={1.6} />
-              ) : (
-                <ChevronRight size={12} strokeWidth={1.6} />
-              )}
-              <Server size={11} strokeWidth={1.5} />
-              <span>Sync server &amp; device</span>
-              <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                ({hostFromUrl(serverUrl)})
-              </span>
-            </button>
+          {/* Collapsible Recovery Key fallback */}
+          <div className="mt-3 space-y-1.5">
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowRecovery((v) => !v)}
+                className="btn-ghost h-7 rounded-[7px] px-1.5 text-[11.5px]"
+              >
+                {showRecovery ? (
+                  <ChevronDown size={12} strokeWidth={1.6} />
+                ) : (
+                  <ChevronRight size={12} strokeWidth={1.6} />
+                )}
+                <KeyRound size={11} strokeWidth={1.5} />
+                <span>Sign in with recovery key</span>
+              </button>
 
-            {showAdvanced && (
-              <div className="mt-2 grid grid-cols-2 gap-2.5 rounded-[10px] border hairline bg-[var(--bg-sidebar)] p-3">
-                <label className="block">
-                  <span className="mb-1 block text-[11px] text-[var(--text-secondary)]">
-                    Sync server
-                  </span>
-                  <input
-                    type="url"
-                    value={serverUrl}
-                    onChange={(event) => setServerUrl(event.target.value)}
-                    placeholder="https://kip-sync.songjian.li"
-                    className="settings-input font-mono text-[11.5px]"
-                  />
-                </label>
-                <label className="block">
-                  <span className="mb-1 block text-[11px] text-[var(--text-secondary)]">
-                    Device name
-                  </span>
-                  <input
-                    type="text"
-                    value={deviceName}
-                    onChange={(event) => setDeviceName(event.target.value)}
-                    placeholder="MacBook Pro"
-                    className="settings-input text-[12px]"
-                  />
-                </label>
-              </div>
-            )}
+              {showRecovery && (
+                <form
+                  onSubmit={(event) => void handleRecoveryLogin(event)}
+                  className="mt-2 space-y-2.5 rounded-[10px] border hairline bg-[var(--bg-sidebar)] p-3"
+                >
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                        Email
+                      </span>
+                      <input
+                        type="email"
+                        required
+                        value={recoveryEmail}
+                        onChange={(event) =>
+                          setRecoveryEmail(event.target.value)
+                        }
+                        placeholder="you@songjian.li"
+                        className="settings-input text-[12px]"
+                      />
+                    </label>
+                    <label className="block">
+                      <span className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                        Recovery key
+                      </span>
+                      <input
+                        type="password"
+                        required
+                        value={recoveryKey}
+                        onChange={(event) => setRecoveryKey(event.target.value)}
+                        placeholder="SJ-XXXX-XXXX-..."
+                        className="settings-input font-mono text-[11.5px]"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      Break-glass sign-in without a browser or Passkey.
+                    </span>
+                    <button
+                      type="submit"
+                      disabled={busy !== null}
+                      className="btn-secondary h-7.5 shrink-0 rounded-[7px] px-3 text-[12px]"
+                    >
+                      {busy === "recovery" && (
+                        <Loader2 size={11} className="animate-spin" />
+                      )}
+                      Sign in
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowAdvanced((v) => !v)}
+                className="btn-ghost h-7 rounded-[7px] px-1.5 text-[11.5px]"
+              >
+                {showAdvanced ? (
+                  <ChevronDown size={12} strokeWidth={1.6} />
+                ) : (
+                  <ChevronRight size={12} strokeWidth={1.6} />
+                )}
+                <Server size={11} strokeWidth={1.5} />
+                <span>Sync server &amp; device</span>
+                <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                  ({hostFromUrl(serverUrl)})
+                </span>
+              </button>
+
+              {showAdvanced && (
+                <div className="mt-2 grid grid-cols-2 gap-2.5 rounded-[10px] border hairline bg-[var(--bg-sidebar)] p-3">
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                      Identity server
+                    </span>
+                    <input
+                      type="url"
+                      value={serverUrl}
+                      onChange={(event) => setServerUrl(event.target.value)}
+                      placeholder={DEFAULT_SERVER_URL}
+                      className="settings-input font-mono text-[11.5px]"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                      Device name
+                    </span>
+                    <input
+                      type="text"
+                      value={deviceName}
+                      onChange={(event) => setDeviceName(event.target.value)}
+                      placeholder="MacBook Pro"
+                      className="settings-input text-[12px]"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
           </div>
-        </form>
+        </div>
       ) : (
         <div className="mt-4 space-y-3.5">
           {/* Identity & primary sync actions */}
@@ -440,36 +762,52 @@ export function AccountPanel() {
               {avatarLetter}
             </div>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-medium text-[var(--text-primary)]">
-                {account?.email}
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-[13px] font-medium text-[var(--text-primary)]">
+                  {account?.displayName || account?.email}
+                </span>
+                {account?.displayName && account.email && (
+                  <span className="truncate text-[11.5px] text-[var(--text-muted)]">
+                    {account.email}
+                  </span>
+                )}
               </div>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-[var(--text-muted)]">
-                <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
-                  <CheckCircle2
-                    size={11}
-                    strokeWidth={1.6}
-                    className="text-[var(--status-ok)]"
-                  />
-                  {account?.syncing
-                    ? "Syncing…"
-                    : account?.lastSyncedAt
-                      ? `Synced ${formatRelativeTime(account.lastSyncedAt)}`
-                      : "Ready to sync"}
-                </span>
+                {account?.vaultUnlocked ? (
+                  <span className="inline-flex items-center gap-1 text-[var(--text-secondary)]">
+                    <CheckCircle2
+                      size={11}
+                      strokeWidth={1.6}
+                      className="text-[var(--status-ok)]"
+                    />
+                    {account?.syncing
+                      ? "Syncing…"
+                      : account?.lastSyncedAt
+                        ? `Synced ${formatRelativeTime(account.lastSyncedAt)}`
+                        : "Ready to sync"}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[var(--status-err)]">
+                    <ShieldAlert size={11} strokeWidth={1.6} />
+                    Vault locked
+                  </span>
+                )}
                 {account && account.revision > 0 && (
                   <span className="font-mono text-[11px]">
                     Rev #{account.revision}
                   </span>
                 )}
                 <span className="truncate font-mono text-[11px]">
-                  {hostFromUrl(account?.serverUrl ?? "")}
+                  {hostFromUrl(account?.serverUrl ?? DEFAULT_SERVER_URL)}
                 </span>
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                disabled={busy !== null || account?.syncing}
+                disabled={
+                  busy !== null || account?.syncing || !account?.vaultUnlocked
+                }
                 onClick={() => void handleSyncNow()}
                 className="btn-primary h-7.5 rounded-[7px] px-2.5 text-[12px]"
               >
@@ -494,6 +832,47 @@ export function AccountPanel() {
               </button>
             </div>
           </div>
+
+          {/* Vault locked prompt (when Passkey PRF wasn't available during browser sign-in) */}
+          {!account?.vaultUnlocked && (
+            <form
+              onSubmit={(event) => void handleUnlockVault(event)}
+              className="space-y-2.5 rounded-[10px] border border-[color-mix(in_srgb,var(--status-err)_28%,transparent)] bg-[color-mix(in_srgb,var(--status-err)_6%,transparent)] p-3.5"
+            >
+              <div className="flex items-start gap-2">
+                <ShieldAlert
+                  size={14}
+                  strokeWidth={1.6}
+                  className="mt-0.5 shrink-0 text-[var(--status-err)]"
+                />
+                <div className="text-[12px] leading-relaxed text-[var(--text-primary)]">
+                  Your account is signed in, but the encryption vault key wasn’t
+                  transferred automatically. Enter your recovery key once to
+                  unlock encrypted sync on this device.
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="password"
+                  required
+                  value={unlockKey}
+                  onChange={(event) => setUnlockKey(event.target.value)}
+                  placeholder="SJ-XXXX-XXXX-..."
+                  className="settings-input flex-1 font-mono text-[11.5px]"
+                />
+                <button
+                  type="submit"
+                  disabled={busy !== null || !unlockKey.trim()}
+                  className="btn-primary h-8 shrink-0 rounded-[8px] px-3 text-[12px]"
+                >
+                  {busy === "unlock" && (
+                    <Loader2 size={11} className="animate-spin" />
+                  )}
+                  Unlock vault
+                </button>
+              </div>
+            </form>
+          )}
 
           {notice ? (
             <NoticeBanner notice={notice} />
@@ -570,147 +949,106 @@ export function AccountPanel() {
                 </h3>
               </div>
               <div className="divide-y divide-[var(--border-hairline)] overflow-hidden rounded-[10px] border hairline">
-                {account.sessions.map((session) => (
-                  <div
-                    key={session.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Laptop
-                        size={13}
-                        strokeWidth={1.5}
-                        className="shrink-0 text-[var(--text-muted)]"
-                      />
-                      <span className="truncate font-medium text-[var(--text-primary)]">
-                        {session.deviceName}
-                      </span>
-                      {session.current && (
-                        <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
-                          This device
+                {account.sessions.map((session) => {
+                  const badge = appLabel(session.appId);
+                  return (
+                    <div
+                      key={session.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-[12px]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Laptop
+                          size={13}
+                          strokeWidth={1.5}
+                          className="shrink-0 text-[var(--text-muted)]"
+                        />
+                        <span className="truncate font-medium text-[var(--text-primary)]">
+                          {session.deviceName}
                         </span>
-                      )}
+                        {badge && (
+                          <span className="rounded-full border hairline px-1.5 py-0.5 text-[10px] text-[var(--text-muted)]">
+                            {badge}
+                          </span>
+                        )}
+                        {session.current && (
+                          <span className="rounded-full bg-[var(--bg-active)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]">
+                            This device
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          {formatRelativeTime(session.lastSeenAt)}
+                        </span>
+                        {!session.current && (
+                          <button
+                            type="button"
+                            disabled={busy !== null}
+                            onClick={() => void handleRevokeSession(session.id)}
+                            className="btn-ghost h-6 rounded-[6px] px-1.5 text-[11px] hover:text-[var(--status-err)]"
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <span className="text-[11px] text-[var(--text-muted)]">
-                        {formatRelativeTime(session.lastSeenAt)}
-                      </span>
-                      {!session.current && (
-                        <button
-                          type="button"
-                          disabled={busy !== null}
-                          onClick={() => void handleRevokeSession(session.id)}
-                          className="btn-ghost h-6 rounded-[6px] px-1.5 text-[11px] hover:text-[var(--status-err)]"
-                        >
-                          Revoke
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
 
-          {/* Collapsible Security & device settings */}
-          <div className="border-t hairline pt-2.5">
+          {/* Device name & Web Console */}
+          <div className="flex items-center justify-between border-t hairline pt-2.5">
             <button
               type="button"
-              onClick={() => setShowSecurity((v) => !v)}
+              onClick={() => setShowDeviceSettings((v) => !v)}
               className="btn-ghost h-7 rounded-[7px] px-1.5 text-[11.5px]"
             >
-              {showSecurity ? (
+              {showDeviceSettings ? (
                 <ChevronDown size={12} strokeWidth={1.6} />
               ) : (
                 <ChevronRight size={12} strokeWidth={1.6} />
               )}
-              <KeyRound size={11} strokeWidth={1.5} />
-              <span>Device name &amp; password</span>
+              <Laptop size={11} strokeWidth={1.5} />
+              <span>Device name</span>
             </button>
 
-            {showSecurity && (
-              <div className="mt-2.5 space-y-3 rounded-[10px] border hairline bg-[var(--bg-sidebar)] p-3.5">
-                <div className="flex items-end gap-2">
-                  <label className="min-w-0 flex-1">
-                    <span className="mb-1 block text-[11px] text-[var(--text-secondary)]">
-                      This device name
-                    </span>
-                    <input
-                      type="text"
-                      value={deviceName}
-                      onChange={(event) => setDeviceName(event.target.value)}
-                      className="settings-input text-[12px]"
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={busy !== null || !deviceName.trim()}
-                    onClick={() =>
-                      void handleOptionChange({ deviceName: deviceName.trim() })
-                    }
-                    className="btn-secondary h-8 shrink-0 rounded-[8px] px-3 text-[12px]"
-                  >
-                    Save
-                  </button>
-                </div>
-
-                <form
-                  onSubmit={(event) => void handleChangePassword(event)}
-                  className="space-y-2 border-t hairline pt-3"
-                >
-                  <p className="text-[11.5px] font-medium text-[var(--text-primary)]">
-                    Change password
-                  </p>
-                  <div className="grid grid-cols-3 gap-2">
-                    <input
-                      type="password"
-                      required
-                      value={currentPassword}
-                      onChange={(event) =>
-                        setCurrentPassword(event.target.value)
-                      }
-                      placeholder="Current password"
-                      className="settings-input text-[12px]"
-                    />
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      value={newPassword}
-                      onChange={(event) => setNewPassword(event.target.value)}
-                      placeholder="New (8+ chars)"
-                      className="settings-input text-[12px]"
-                    />
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      value={confirmNewPassword}
-                      onChange={(event) =>
-                        setConfirmNewPassword(event.target.value)
-                      }
-                      placeholder="Confirm new"
-                      className="settings-input text-[12px]"
-                    />
-                  </div>
-                  <div className="flex items-center justify-between pt-0.5">
-                    <span className="text-[11px] text-[var(--text-muted)]">
-                      Re-wraps your vault key without losing synced config.
-                    </span>
-                    <button
-                      type="submit"
-                      disabled={busy !== null}
-                      className="btn-secondary h-7.5 rounded-[7px] px-3 text-[12px]"
-                    >
-                      {busy === "password" && (
-                        <Loader2 size={11} className="animate-spin" />
-                      )}
-                      Update password
-                    </button>
-                  </div>
-                </form>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => void handleOpenConsole()}
+              className="btn-ghost h-7 rounded-[7px] px-2 text-[11.5px]"
+            >
+              <span>Manage Passkeys &amp; invites</span>
+              <ExternalLink size={11} strokeWidth={1.6} />
+            </button>
           </div>
+
+          {showDeviceSettings && (
+            <div className="flex items-end gap-2 rounded-[10px] border hairline bg-[var(--bg-sidebar)] p-3">
+              <label className="min-w-0 flex-1">
+                <span className="mb-1 block text-[11px] text-[var(--text-secondary)]">
+                  This device name
+                </span>
+                <input
+                  type="text"
+                  value={deviceName}
+                  onChange={(event) => setDeviceName(event.target.value)}
+                  className="settings-input text-[12px]"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={busy !== null || !deviceName.trim()}
+                onClick={() =>
+                  void handleOptionChange({ deviceName: deviceName.trim() })
+                }
+                className="btn-secondary h-8 shrink-0 rounded-[8px] px-3 text-[12px]"
+              >
+                Save
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>
